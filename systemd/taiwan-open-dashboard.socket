@@ -1,0 +1,8 @@
+[Unit]
+Description=Taiwan Open-Data Cross-Package Dashboard (Rust axum) socket
+
+[Socket]
+ListenStream=127.0.0.1:8925
+
+[Install]
+WantedBy=sockets.target

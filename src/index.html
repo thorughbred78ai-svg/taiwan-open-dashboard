@@ -1,0 +1,344 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>台灣開放資料儀表板 / Taiwan Open Dashboard</title>
+<style>
+:root{--bg:#f4f6f8;--card:#fff;--ink:#17242e;--muted:#5b6b76;--line:#d9e1e7;--accent:#0b6e6e;--ok:#1e8449;--warn:#b9770e;--bad:#b03a2e;--off:#7f8c8d}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,"Noto Sans TC",sans-serif;background:var(--bg);color:var(--ink)}
+header{background:#0d2f3f;color:#fff;padding:18px 20px}header h1{margin:0;font-size:22px}
+header p{margin:6px 0 0;color:#c8d8de;font-size:13px;max-width:960px}
+.wrap{max-width:1180px;margin:0 auto;padding:16px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px}
+button,select,input{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:#fff}
+button{cursor:pointer}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button.tab[aria-selected="true"]{background:#0d2f3f;color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(330px,1fr));gap:14px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
+.card h2{margin:0 0 4px;font-size:17px}.card h3{margin:14px 0 6px;font-size:14px}
+.sub{color:var(--muted);font-size:12px}.pill{display:inline-block;padding:2px 9px;border-radius:99px;color:#fff;font-size:12px;font-weight:600}
+.pill.ok{background:var(--ok)}.pill.error{background:var(--bad)}.pill.offline{background:var(--off)}
+.kpis{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0}.kpi b{font-size:22px;display:block}.kpi span{color:var(--muted);font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+.err{color:var(--bad);font-size:13px;word-break:break-word}.note{color:var(--muted);font-size:12px;line-height:1.6}
+form.row{display:flex;flex-wrap:wrap;gap:8px}form.row input[type=text]{flex:1;min-width:220px}
+label{font-size:13px;display:block;margin:8px 0 4px}input[type=password],input[type=text].full{width:100%}
+a{color:var(--accent)}footer{color:var(--muted);font-size:12px;padding:18px;text-align:center;line-height:1.7}
+.hidden{display:none}.lvl-danger{color:var(--bad);font-weight:700}.lvl-warning{color:var(--warn);font-weight:700}
+</style>
+</head>
+<body>
+<header>
+<h1 id="t-title"></h1>
+<p id="t-subtitle"></p>
+</header>
+<div class="wrap">
+<div class="bar" role="tablist">
+<button class="tab" data-tab="dash" aria-selected="true"></button>
+<button class="tab" data-tab="addr" aria-selected="false"></button>
+<button class="tab" data-tab="subs" aria-selected="false"></button>
+<button class="tab" data-tab="keys" aria-selected="false"></button>
+<button class="tab" data-tab="road" aria-selected="false"></button>
+<span style="flex:1"></span>
+<button id="lang-btn"></button>
+</div>
+
+<section id="tab-dash">
+<div class="bar">
+<label style="margin:0" id="l-bus-city"></label>
+<select id="bus-city"><option>TaipeiOpen</option><option>NewTaipeiOpen</option><option>TaoyuanOpen</option><option>Taipei</option><option>Taoyuan</option><option>Taichung</option><option>Tainan</option><option>Kaohsiung</option></select>
+<label style="margin:0" id="l-bike-city"></label>
+<select id="bike-city"><option>TaipeiOpen</option><option>NewTaipeiOpen</option><option>TaoyuanOpen</option><option>Taipei</option><option>Taoyuan</option><option>Taichung</option><option>Tainan</option><option>Kaohsiung</option></select>
+<button class="primary" id="refresh"></button>
+<a href="/api/export/dashboard.json" id="export-json"></a>
+<span class="sub" id="updated"></span>
+</div>
+<div class="grid" id="dash-grid"></div>
+<p class="note" id="dash-note"></p>
+</section>
+
+<section id="tab-addr" class="hidden">
+<div class="card">
+<h2 id="addr-h"></h2><p class="sub" id="addr-sub"></p>
+<form class="row" id="addr-form">
+<input type="text" id="addr-q" autocomplete="off">
+<select id="addr-radius"><option value="500">500 m</option><option value="800" selected>800 m</option><option value="1500">1.5 km</option><option value="3000">3 km</option></select>
+<button class="primary" type="submit" id="addr-go"></button>
+</form>
+<p class="note" id="addr-note"></p>
+</div>
+<div class="grid" id="addr-grid" style="margin-top:14px"></div>
+</section>
+
+<section id="tab-subs" class="hidden">
+<div class="grid">
+<div class="card">
+<h2 id="subs-h"></h2><p class="sub" id="subs-sub"></p>
+<form id="sub-form">
+<label id="l-topic"></label><select id="sub-topic" style="width:100%"></select>
+<label id="l-keyword"></label><input type="text" class="full" id="sub-keyword">
+<label id="l-county"></label><input type="text" class="full" id="sub-county">
+<label id="l-threshold"></label><input type="text" class="full" id="sub-threshold" inputmode="decimal">
+<label id="l-chat"></label><input type="text" class="full" id="sub-chat" inputmode="numeric">
+<p><button class="primary" type="submit" id="sub-add"></button>
+<button type="button" id="sub-preview"></button></p>
+</form>
+<p class="note" id="sub-msg"></p>
+<pre class="note" id="sub-preview-out" style="white-space:pre-wrap"></pre>
+</div>
+<div class="card">
+<h2 id="subs-list-h"></h2>
+<div id="subs-list"></div>
+<p><a href="/api/export/subscriptions.csv" id="subs-csv"></a></p>
+<p class="note" id="subs-note"></p>
+</div>
+</div>
+</section>
+
+<section id="tab-keys" class="hidden">
+<div class="grid">
+<div class="card">
+<h2 id="keys-h"></h2><p class="sub" id="keys-sub"></p>
+<form id="keys-form">
+<label>TDX Client Id</label><input type="password" class="full" id="k-tdx-id" autocomplete="off">
+<label>TDX Client Secret</label><input type="password" class="full" id="k-tdx-secret" autocomplete="off">
+<label id="l-cwa"></label><input type="password" class="full" id="k-cwa" autocomplete="off">
+<p><button class="primary" type="submit" id="keys-save"></button>
+<button type="button" id="keys-check"></button>
+<button type="button" id="keys-clear"></button></p>
+</form>
+<p class="note" id="keys-msg"></p>
+</div>
+<div class="card">
+<h2 id="keys-status-h"></h2>
+<div id="keys-status"></div>
+<p class="note" id="keys-note"></p>
+<p class="note"><a href="https://tdx.transportdata.tw/" target="_blank" rel="noopener">TDX</a> · <a href="https://opendata.cwa.gov.tw/" target="_blank" rel="noopener">CWA</a></p>
+</div>
+</div>
+</section>
+
+<section id="tab-road" class="hidden">
+<div class="card"><h2 id="road-h"></h2><div id="road-list"></div><p class="note" id="road-note"></p></div>
+</section>
+</div>
+<footer id="foot"></footer>
+
+<script>
+const I18N={
+zh:{title:"台灣開放資料跨套件儀表板",subtitle:"彙總本機水位警戒（8917）、停水停電（8920）、公車（8921）、公共自行車（8922）與 NCDR 警戒；地址一鍵查詢、Telegram 訂閱管理範例、TDX/CWA 金鑰本機管理。非官方發布，offline 不代表無事件。",
+tabs:{dash:"儀表板",addr:"地址一鍵查詢",subs:"訂閱推播中心",keys:"API 金鑰管理",road:"來源與後續規劃"},
+lang:"English",busCity:"公車資料集",bikeCity:"自行車資料集",refresh:"重新整理",exportJson:"匯出 JSON",
+updated:"更新於",loading:"載入中…",offline:"離線",error:"錯誤",ok:"正常",openPkg:"開啟套件",latency:"延遲",
+water:"水位警戒",alerts:"NCDR 防災警戒",warnings:"警戒測站（注意以上）",outage:"停水 / 停電",bus:"公車",bike:"公共自行車",
+totalStations:"測站總數",fresh:"1 小時內新鮮",danger:"危險",warning:"警戒",watch:"注意",normal:"正常",unknown:"無法判讀",
+alertTotal:"警戒總數",warnTotal:"警戒測站數",outageTotal:"公告（近 14 天）",countiesAffected:"影響縣市",waterOut:"停水",powerOut:"停電",
+routes:"路線",stops:"站牌",stations:"站點",rentBikes:"可借車輛",returnDocks:"可還空位",activeStations:"營運站點",
+noData:"無資料",upstreamZh:"（英文介面不顯示上游中文原文）",
+addrH:"地址一鍵查詢",addrSub:"同時查詢停水停電公告比對、鄰近自行車站、鄰近公車站牌與水位測站關鍵字。",
+addrPh:"輸入地址、地標或關鍵字，例如：桃園市政府、台北101",addrGo:"一鍵查詢",
+addrNote:"停水停電為公告範圍文字比對，非門牌級判定；門牌定位受 OpenStreetMap 完整度限制，查無請用地標或站名。",
+matches:"公告比對筆數",nearBike:"鄰近自行車站",nearBus:"鄰近公車站牌",waterKw:"水位測站關鍵字",
+distance:"距離",rent:"可借",dock:"可還",level:"等級",value:"水位 m",
+subsH:"新增訂閱規則",subsSub:"統一 Telegram 訂閱管理範例：規則只存本機，本服務不儲存 token、不實際發送。",
+topic:"主題",keyword:"關鍵字（站名/路名/地標）",county:"縣市",threshold:"門檻（選填，如可借車輛低於此數）",
+chat:"Telegram chat_id（選填，僅本機儲存、回傳遮罩）",add:"新增訂閱",preview:"預覽訊息",
+subsList:"我的訂閱",subsCsv:"匯出訂閱 CSV（遮罩）",del:"刪除",test:"預覽",enabled:"啟用",disabled:"停用",
+subsNote:"實際推播：以 telegram/ 範例設定環境變數 TELEGRAM_BOT_TOKEN 後執行；token 不入 repo。訂閱比對排程為後續規劃第 7 項。",
+keysH:"填寫 API 金鑰",keysSub:"TDX（公車/自行車 TDX 資料集）與 CWA（氣象）金鑰由使用者自填，只存本機設定目錄（600），不入 repo、不上傳。",
+cwaKey:"CWA API Key（中央氣象署）",save:"儲存至本機",check:"驗證金鑰",clear:"清除全部金鑰",
+keysStatus:"目前狀態（遮罩）",set:"已設定",notSet:"未設定",storage:"儲存位置",
+keysNote:"本 API 永不回傳金鑰明文。TDX 金鑰在查詢 TDX 資料集時經標頭轉交本機公車/自行車套件；CWA 金鑰僅在按驗證時送往 CWA 平台本身。請勿在共用電腦儲存金鑰。",
+roadH:"資料來源與後續 8 項規劃",foot:"創作者：HHHuang · MIT 授權 · 無 header logo · 本機服務 127.0.0.1:8925。程式/AI 輸出須經專業判斷，不得作為行政處分之唯一依據；緊急狀況撥打 119。"},
+en:{title:"Taiwan Open-Data Cross-Package Dashboard",subtitle:"Aggregates the local water-level (8917), utility-outage (8920), bus (8921) and public-bike (8922) packages plus NCDR alerts; one-click address lookup, a Telegram subscription centre example, and local TDX/CWA key management. Unofficial; offline does not mean no events.",
+tabs:{dash:"Dashboard",addr:"Address lookup",subs:"Subscriptions",keys:"API keys",road:"Sources & roadmap"},
+lang:"Chinese (Traditional)",busCity:"Bus dataset",bikeCity:"Bike dataset",refresh:"Refresh",exportJson:"Export JSON",
+updated:"Updated",loading:"Loading...",offline:"Offline",error:"Error",ok:"OK",openPkg:"Open package",latency:"Latency",
+water:"Water level",alerts:"NCDR disaster alerts",warnings:"Alert stations (watch and above)",outage:"Water / power outages",bus:"Bus",bike:"Public bikes",
+totalStations:"Stations",fresh:"Fresh within 1h",danger:"Danger",warning:"Warning",watch:"Watch",normal:"Normal",unknown:"Unknown",
+alertTotal:"Total alerts",warnTotal:"Alert stations",outageTotal:"Notices (next 14 days)",countiesAffected:"Counties affected",waterOut:"Water",powerOut:"Power",
+routes:"Routes",stops:"Stops",stations:"Stations",rentBikes:"Bikes to rent",returnDocks:"Docks to return",activeStations:"Active stations",
+noData:"No data",upstreamZh:"(Chinese upstream text is omitted in the English UI)",
+addrH:"One-click address lookup",addrSub:"Checks outage notices, nearby bike stations, nearby bus stops and water-level station keywords together.",
+addrPh:"Address, landmark or keyword, e.g. Taipei 101",addrGo:"Look up",
+addrNote:"Outage matching compares notice area text, not house numbers. Geocoding depends on OpenStreetMap coverage; try a landmark or station name if nothing is found.",
+matches:"Matching notices",nearBike:"Nearby bike stations",nearBus:"Nearby bus stops",waterKw:"Water-level stations by keyword",
+distance:"Distance",rent:"Bikes",dock:"Docks",level:"Level",value:"Level m",
+subsH:"Add a subscription rule",subsSub:"Unified Telegram subscription example: rules stay on this machine; this service stores no token and sends nothing.",
+topic:"Topic",keyword:"Keyword (station / road / landmark)",county:"County",threshold:"Threshold (optional, e.g. bikes below this)",
+chat:"Telegram chat_id (optional, stored locally, returned masked)",add:"Add subscription",preview:"Preview message",
+subsList:"My subscriptions",subsCsv:"Export subscriptions CSV (masked)",del:"Delete",test:"Preview",enabled:"Enabled",disabled:"Disabled",
+subsNote:"For real push, run the telegram/ example with the TELEGRAM_BOT_TOKEN environment variable; the token never enters the repo. Scheduled matching is roadmap item 7.",
+keysH:"Enter API keys",keysSub:"TDX (bus/bike TDX datasets) and CWA (weather) keys are user-supplied and stored only in the local config directory (mode 600), never in the repo or uploaded.",
+cwaKey:"CWA API key (Central Weather Administration)",save:"Save locally",check:"Verify keys",clear:"Clear all keys",
+keysStatus:"Current status (masked)",set:"Set",notSet:"Not set",storage:"Storage",
+keysNote:"This API never returns key plaintext. The TDX key is forwarded by header to the local bus/bike packages for TDX datasets; the CWA key is sent only to the CWA platform itself when you verify. Do not store keys on a shared computer.",
+roadH:"Sources and the next 8 roadmap items",foot:"Creator: HHHuang · MIT License · No header logo · Local service 127.0.0.1:8925. Program/AI output needs professional judgment and must not be the sole basis for administrative action; call 119 in an emergency."}};
+let lang=localStorage.getItem("dash-lang")||"zh";
+const $=id=>document.getElementById(id);
+const t=()=>I18N[lang];
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// In English mode, omit upstream Chinese text honestly instead of leaking it.
+const up=(zh,en)=>lang==="zh"?(zh??en??""):(en&&!/[一-鿿]/.test(en)?en:"");
+const num=v=>(v===null||v===undefined)?"—":Number(v).toLocaleString();
+
+function pill(sec){const s=sec.status;const label=s==="ok"?t().ok:s==="offline"?t().offline:t().error;
+return `<span class="pill ${s}">${label}</span> <span class="sub">${sec.latency_ms!=null?t().latency+" "+sec.latency_ms+" ms":""} · <a href="${esc(sec.url)}" target="_blank" rel="noopener">${t().openPkg}</a></span>`}
+function secErr(sec){return sec.status==="ok"?"":`<p class="err">${esc(sec.error||sec.status)}</p>`}
+function kpi(label,val){return `<div class="kpi"><b>${esc(val)}</b><span>${esc(label)}</span></div>`}
+
+function cardWater(sec){const d=sec.data||{};const c=d.counts||{};
+const rows=(d.counties||[]).map(x=>`<tr><td>${esc(up(x.county,""))||esc(t().upstreamZh)}</td><td>${num(x.total)}</td><td class="lvl-danger">${num(x.danger)}</td><td class="lvl-warning">${num(x.warning)}</td><td>${num(x.watch)}</td></tr>`).join("");
+return `<div class="card"><h2>${t().water}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().totalStations,num(d.total))}${kpi(t().fresh,num(d.fresh_1h))}${kpi(t().danger,num(c.danger))}${kpi(t().warning,num(c.warning))}${kpi(t().watch,num(c.watch))}${kpi(t().unknown,num(c.unknown))}</div>
+${rows?`<table><tr><th></th><th>${t().totalStations}</th><th>${t().danger}</th><th>${t().warning}</th><th>${t().watch}</th></tr>${rows}</table>`:""}</div>`}
+function cardAlerts(sec,warn){const d=sec.data||{};const w=warn.data||{};
+const alerts=(d.alerts||[]).map(a=>`<tr><td>${esc(a.agency||"")}</td><td>${lang==="zh"?esc(a.title||""):esc(t().upstreamZh)}</td><td>${esc(a.updated||"")}</td></tr>`).join("");
+const stations=(w.stations||[]).map(s=>`<tr><td>${lang==="zh"?esc(s.name||""):esc(t().upstreamZh)}</td><td class="lvl-${esc(s.level||"")}">${esc(s.level||"")}</td><td>${s.value_m??"—"}</td></tr>`).join("");
+return `<div class="card"><h2>${t().alerts}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().alertTotal,num(d.total))}${kpi(t().warnTotal,num(w.total))}</div>
+${alerts?`<table>${alerts}</table>`:`<p class="sub">${t().noData}</p>`}
+<h3>${t().warnings}</h3>${secErr(warn)}${stations?`<table>${stations}</table>`:`<p class="sub">${t().noData}</p>`}</div>`}
+function cardOutage(sec){const d=sec.data||{};const bp=d.by_provider||{};const bk=d.by_kind||{};
+const rows=(d.by_county||[]).map(x=>`<tr><td>${lang==="zh"?esc(x.county||""):esc(t().upstreamZh)}</td><td>${num(x.count)}</td></tr>`).join("");
+const total=d.total??((bp.taiwater||0)+(bp.taipei_water||0)+(bp.taipower||0)||null);
+return `<div class="card"><h2>${t().outage}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().outageTotal,num(total))}${kpi(t().countiesAffected,num(d.counties_affected))}${kpi(t().waterOut,num(bk.water??((bp.taiwater||0)+(bp.taipei_water||0)||null)))}${kpi(t().powerOut,num(bk.power??bp.taipower))}</div>
+${rows?`<table>${rows}</table>`:""}</div>`}
+function pick(d,keys){for(const k of keys){if(d&&d[k]!==undefined&&d[k]!==null)return d[k]}return null}
+function cardBus(sec,city){const d=sec.data||{};
+return `<div class="card"><h2>${t().bus} · ${esc(city)}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().routes,num(pick(d,["routes","route_count","total_routes"])))}${kpi(t().stops,num(pick(d,["stops","stop_count","stations","station_count"])))}${kpi("ETA",num(pick(d,["eta_rows","eta","eta_count"])))}</div>
+<p class="sub">${esc(Object.entries(d).filter(([,v])=>typeof v==="number").slice(0,10).map(([k,v])=>k+": "+v).join(" · "))}</p></div>`}
+function cardBike(sec,city){const d=sec.data||{};
+return `<div class="card"><h2>${t().bike} · ${esc(city)}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().stations,num(pick(d,["stations","station_count","total_stations"])))}${kpi(t().activeStations,num(d.active_stations))}${kpi(t().rentBikes,num(pick(d,["rent_bikes","total_rent_bikes","available_rent_bikes"])))}${kpi(t().returnDocks,num(pick(d,["return_docks","total_return_docks","available_return_bikes"])))}</div>
+<p class="sub">${esc(Object.entries(d).filter(([,v])=>typeof v==="number").slice(0,10).map(([k,v])=>k+": "+v).join(" · "))}</p></div>`}
+
+async function loadDash(){
+$("dash-grid").innerHTML=`<div class="card">${t().loading}</div>`;
+const bus=$("bus-city").value,bike=$("bike-city").value;
+try{
+const r=await fetch(`/api/dashboard?bus_city=${encodeURIComponent(bus)}&bike_city=${encodeURIComponent(bike)}`);
+const v=await r.json();const s=v.sections;
+$("dash-grid").innerHTML=cardWater(s.water_level)+cardAlerts(s.alerts,s.warnings)+cardOutage(s.utility_outage)+cardBus(s.bus,bus)+cardBike(s.bike,bike);
+$("dash-note").textContent=lang==="zh"?v.disclaimer_zh:v.disclaimer_en;
+$("updated").textContent=t().updated+" "+new Date(v.generated_at_epoch*1000).toLocaleTimeString();
+}catch(e){$("dash-grid").innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p></div>`}
+}
+
+async function loadAddress(ev){ev.preventDefault();
+const q=$("addr-q").value.trim();if(q.length<2)return;
+$("addr-grid").innerHTML=`<div class="card">${t().loading}</div>`;
+const bus=$("bus-city").value,bike=$("bike-city").value,radius=$("addr-radius").value;
+const r=await fetch(`/api/address?q=${encodeURIComponent(q)}&bus_city=${encodeURIComponent(bus)}&bike_city=${encodeURIComponent(bike)}&radius=${radius}`);
+const v=await r.json();const s=v.sections||{};
+const out=s.utility_outage||{},bk=s.bike||{},bs=s.bus||{},wa=s.water_level||{};
+const outRows=((out.data||{}).matches||[]).map(m=>`<tr><td>${esc(m.kind||"")}</td><td>${lang==="zh"?esc((m.county||"")+(m.district||"")):esc(t().upstreamZh)}</td><td>${esc(m.start||"")} ~ ${esc(m.end||"")}</td><td>${esc(m.status||"")}</td></tr>`).join("");
+const bikeRows=((bk.data||{}).stations||[]).map(x=>`<tr><td>${esc(up(x.name_zh,x.name_en))||esc(t().upstreamZh)}</td><td>${x.distance_m!=null?Math.round(x.distance_m)+" m":"—"}</td><td>${x.rent_bikes??"—"}</td><td>${x.return_docks??"—"}</td></tr>`).join("");
+const busStops=((bs.data||{}).stops||[]);
+const busRows=busStops.map(x=>`<tr><td>${esc(up(x.name_zh||x.stop_name,x.name_en))||esc(t().upstreamZh)}<br><span class="sub">${esc((x.routes||[]).map(r=>r.route+(r.eta_secs!=null?" ("+Math.round(r.eta_secs/60)+" min)":"")).join(" · "))}</span></td><td>${x.distance_m!=null?Math.round(x.distance_m)+" m":"—"}</td></tr>`).join("");
+const waterRows=((wa.data||{}).stations||[]).map(x=>`<tr><td>${lang==="zh"?esc(x.name||""):esc(t().upstreamZh)}</td><td class="lvl-${esc(x.level||"")}">${esc(x.level||"")}</td><td>${x.value_m??"—"}</td></tr>`).join("");
+$("addr-grid").innerHTML=`
+<div class="card"><h2>${t().outage}</h2>${pill(out)}${secErr(out)}<div class="kpis">${kpi(t().matches,num((out.data||{}).match_count))}</div>${outRows?`<table>${outRows}</table>`:`<p class="sub">${t().noData}</p>`}</div>
+<div class="card"><h2>${t().nearBike}</h2>${pill(bk)}${secErr(bk)}${bikeRows?`<table><tr><th></th><th>${t().distance}</th><th>${t().rent}</th><th>${t().dock}</th></tr>${bikeRows}</table>`:`<p class="sub">${t().noData}</p>`}</div>
+<div class="card"><h2>${t().nearBus}</h2>${pill(bs)}${secErr(bs)}${busRows?`<table>${busRows}</table>`:`<p class="sub">${t().noData}</p>`}</div>
+<div class="card"><h2>${t().waterKw}</h2>${pill(wa)}${secErr(wa)}${waterRows?`<table><tr><th></th><th>${t().level}</th><th>${t().value}</th></tr>${waterRows}</table>`:`<p class="sub">${t().noData}</p>`}</div>`;
+$("addr-note").textContent=(lang==="zh"?v.note_zh:v.note_en)||t().addrNote;
+}
+
+let topics=[];
+async function loadSubs(){
+const r=await fetch("/api/subscriptions");const v=await r.json();topics=v.topics||[];
+$("sub-topic").innerHTML=topics.map(x=>`<option value="${esc(x.id)}">${esc(lang==="zh"?x.name_zh:x.name_en)}</option>`).join("");
+const list=v.subscriptions||[];
+$("subs-list").innerHTML=list.length?`<table>${list.map(s=>`<tr><td>${esc((topics.find(x=>x.id===s.topic)||{})[lang==="zh"?"name_zh":"name_en"]||s.topic)}<br><span class="sub">${esc([s.county,s.keyword].filter(Boolean).join(" / "))}${s.threshold!=null?" · ≤ "+s.threshold:""} · ${s.chat_id_set?esc(s.chat_id_masked):"—"} · ${s.enabled?t().enabled:t().disabled}</span></td>
+<td><button data-test="${esc(s.id)}">${t().test}</button> <button data-del="${esc(s.id)}">${t().del}</button></td></tr>`).join("")}</table>`
+:`<p class="sub">${t().noData}</p>`;
+document.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{await fetch("/api/subscriptions/"+encodeURIComponent(b.dataset.del),{method:"DELETE"});loadSubs()});
+document.querySelectorAll("[data-test]").forEach(b=>b.onclick=()=>previewSub(b.dataset.test));
+}
+async function previewSub(id){
+const body=id?{id}:{topic:$("sub-topic").value,keyword:$("sub-keyword").value,county:$("sub-county").value};
+const r=await fetch("/api/subscriptions/test",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+const v=await r.json();
+$("sub-preview-out").textContent=v.ok?(lang==="zh"?v.preview_zh:v.preview_en):(v.error||"");
+}
+async function addSub(ev){ev.preventDefault();
+const th=$("sub-threshold").value.trim();
+const body={topic:$("sub-topic").value,keyword:$("sub-keyword").value,county:$("sub-county").value,
+threshold:th?Number(th):null,chat_id:$("sub-chat").value.trim(),channel:"telegram",enabled:true};
+const r=await fetch("/api/subscriptions",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+const v=await r.json();
+$("sub-msg").textContent=v.ok?"OK":(v.error||"error");
+if(v.ok)loadSubs();
+}
+
+async function loadKeys(){
+const r=await fetch("/api/keys");const v=await r.json();
+$("keys-status").innerHTML=`<table>
+<tr><td>TDX Client Id</td><td>${v.tdx.client_id_set?t().set+" "+esc(v.tdx.client_id_masked):t().notSet}</td></tr>
+<tr><td>TDX Client Secret</td><td>${v.tdx.client_secret_set?t().set:t().notSet}</td></tr>
+<tr><td>CWA API Key</td><td>${v.cwa.api_key_set?t().set+" "+esc(v.cwa.api_key_masked):t().notSet}</td></tr>
+<tr><td>${t().storage}</td><td><code>${esc(v.storage)}</code></td></tr></table>`;
+$("keys-note").textContent=(lang==="zh"?v.note_zh:v.note_en)+" "+t().keysNote;
+}
+async function saveKeys(ev){ev.preventDefault();
+const body={tdx_client_id:$("k-tdx-id").value,tdx_client_secret:$("k-tdx-secret").value,cwa_api_key:$("k-cwa").value};
+const r=await fetch("/api/keys",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)});
+const v=await r.json();
+$("keys-msg").textContent=v.ok?"OK":(v.error||"error");
+$("k-tdx-id").value=$("k-tdx-secret").value=$("k-cwa").value="";
+loadKeys();
+}
+async function checkKeys(){
+$("keys-msg").textContent=t().loading;
+const r=await fetch("/api/keys/check",{method:"POST"});const v=await r.json();
+const line=(name,x)=>name+": "+(x.ok?"OK":(lang==="zh"?(x.note_zh||x.error||""): (x.note_en||x.error||"")));
+$("keys-msg").textContent=line("TDX",v.tdx)+" · "+line("CWA",v.cwa);
+}
+async function clearKeys(){
+await fetch("/api/keys",{method:"DELETE"});$("keys-msg").textContent="OK";loadKeys();
+}
+
+async function loadRoad(){
+const r=await fetch("/api/sources");const v=await r.json();
+$("road-list").innerHTML=`<table>${(v.services||[]).map(s=>`<tr><td><a href="${esc(s.url)}" target="_blank" rel="noopener">${esc(lang==="zh"?s.name_zh:s.name_en)}</a><br><span class="sub">${esc(s.repo)} · ${s.port}</span></td><td>${esc(lang==="zh"?s.role_zh:s.role_en)}</td></tr>`).join("")}</table>
+<h3>${t().roadH}</h3><ol>${(v.roadmap||[]).map(x=>`<li>${esc(lang==="zh"?x.zh:x.en)}</li>`).join("")}</ol>`;
+$("road-note").textContent=lang==="zh"?v.verified_zh:v.verified_en;
+}
+
+function applyLang(){
+document.documentElement.lang=lang==="zh"?"zh-Hant":"en";document.title=t().title;
+$("t-title").textContent=t().title;$("t-subtitle").textContent=t().subtitle;
+document.querySelectorAll(".tab").forEach(b=>b.textContent=t().tabs[b.dataset.tab]);
+$("lang-btn").textContent=t().lang;
+$("l-bus-city").textContent=t().busCity;$("l-bike-city").textContent=t().bikeCity;
+$("refresh").textContent=t().refresh;$("export-json").textContent=t().exportJson;
+$("addr-h").textContent=t().addrH;$("addr-sub").textContent=t().addrSub;
+$("addr-q").placeholder=t().addrPh;$("addr-go").textContent=t().addrGo;$("addr-note").textContent=t().addrNote;
+$("subs-h").textContent=t().subsH;$("subs-sub").textContent=t().subsSub;
+$("l-topic").textContent=t().topic;$("l-keyword").textContent=t().keyword;$("l-county").textContent=t().county;
+$("l-threshold").textContent=t().threshold;$("l-chat").textContent=t().chat;
+$("sub-add").textContent=t().add;$("sub-preview").textContent=t().preview;
+$("subs-list-h").textContent=t().subsList;$("subs-csv").textContent=t().subsCsv;$("subs-note").textContent=t().subsNote;
+$("keys-h").textContent=t().keysH;$("keys-sub").textContent=t().keysSub;$("l-cwa").textContent=t().cwaKey;
+$("keys-save").textContent=t().save;$("keys-check").textContent=t().check;$("keys-clear").textContent=t().clear;
+$("keys-status-h").textContent=t().keysStatus;$("road-h").textContent=t().roadH;$("foot").textContent=t().foot;
+loadDash();loadSubs();loadKeys();loadRoad();
+}
+document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{
+document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected",x===b?"true":"false"));
+["dash","addr","subs","keys","road"].forEach(id=>$("tab-"+id).classList.toggle("hidden",id!==b.dataset.tab));
+});
+$("lang-btn").onclick=()=>{lang=lang==="zh"?"en":"zh";localStorage.setItem("dash-lang",lang);applyLang()};
+$("refresh").onclick=loadDash;$("bus-city").onchange=loadDash;$("bike-city").onchange=loadDash;
+$("addr-form").onsubmit=loadAddress;$("sub-form").onsubmit=addSub;
+$("sub-preview").onclick=()=>previewSub(null);
+$("keys-form").onsubmit=saveKeys;$("keys-check").onclick=checkKeys;$("keys-clear").onclick=clearKeys;
+applyLang();
+</script>
+</body>
+</html>
