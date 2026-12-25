@@ -3,7 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="icon" href="data:,">
+<link rel="icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest">
+<meta name="theme-color" content="#0d2f3f">
 <title>台灣開放資料儀表板 / Taiwan Open Dashboard</title>
 <style>
 :root{--bg:#f4f6f8;--card:#fff;--ink:#17242e;--muted:#5b6b76;--line:#d9e1e7;--accent:#0b6e6e;--ok:#1e8449;--warn:#b9770e;--bad:#b03a2e;--off:#7f8c8d}
@@ -26,22 +28,34 @@ table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 6px;b
 form.row{display:flex;flex-wrap:wrap;gap:8px}form.row input[type=text]{flex:1;min-width:220px}
 label{font-size:13px;display:block;margin:8px 0 4px}input[type=password],input[type=text].full{width:100%}
 a{color:var(--accent)}footer{color:var(--muted);font-size:12px;padding:18px;text-align:center;line-height:1.7}
-.hidden{display:none}.lvl-danger{color:var(--bad);font-weight:700}.lvl-warning{color:var(--warn);font-weight:700}
+.hidden{display:none}
+:focus-visible{outline:3px solid #f4c542;outline-offset:2px}
+body.font-large{font-size:19px}body.font-large .sub,body.font-large .note{font-size:15px}body.font-large table{font-size:16px}body.font-large header h1{font-size:27px}
+body.font-xlarge{font-size:22px}body.font-xlarge .sub,body.font-xlarge .note{font-size:17px}body.font-xlarge table{font-size:18px}body.font-xlarge header h1{font-size:31px}
+body.contrast{--bg:#fff;--card:#fff;--ink:#000;--muted:#222;--line:#555;--accent:#004d4d}
+body.contrast header{background:#000}body.contrast button,body.contrast select,body.contrast input{border-width:2px}
+.skip{position:absolute;left:-9999px}.skip:focus{left:8px;top:8px;background:#fff;color:#000;padding:8px;z-index:9}
+#offline-banner{background:#fff3cd;color:#664d03;padding:10px 16px;font-weight:600}.lvl-danger{color:var(--bad);font-weight:700}.lvl-warning{color:var(--warn);font-weight:700}
 </style>
 </head>
 <body>
+<a class="skip" href="#main" id="skip-link"></a>
+<div id="offline-banner" class="hidden" role="alert"></div>
 <header>
 <h1 id="t-title"></h1>
 <p id="t-subtitle"></p>
 </header>
-<div class="wrap">
+<main class="wrap" id="main">
 <div class="bar" role="tablist">
 <button class="tab" data-tab="dash" aria-selected="true"></button>
 <button class="tab" data-tab="addr" aria-selected="false"></button>
 <button class="tab" data-tab="subs" aria-selected="false"></button>
 <button class="tab" data-tab="keys" aria-selected="false"></button>
+<button class="tab" data-tab="history" aria-selected="false"></button>
 <button class="tab" data-tab="road" aria-selected="false"></button>
 <span style="flex:1"></span>
+<button id="font-btn" aria-label="Font size"></button>
+<button id="contrast-btn" aria-pressed="false"></button>
 <button id="lang-btn"></button>
 </div>
 
@@ -53,6 +67,8 @@ a{color:var(--accent)}footer{color:var(--muted);font-size:12px;padding:18px;text
 <select id="bike-city"><option>TaipeiOpen</option><option>NewTaipeiOpen</option><option>TaoyuanOpen</option><option>Taipei</option><option>Taoyuan</option><option>Taichung</option><option>Tainan</option><option>Kaohsiung</option></select>
 <button class="primary" id="refresh"></button>
 <a href="/api/export/dashboard.json" id="export-json"></a>
+<a href="/api/export/dashboard.csv" id="export-csv"></a>
+<a href="/api/export/report.html" id="export-report" target="_blank" rel="noopener"></a>
 <span class="sub" id="updated"></span>
 </div>
 <div class="grid" id="dash-grid"></div>
@@ -63,10 +79,12 @@ a{color:var(--accent)}footer{color:var(--muted);font-size:12px;padding:18px;text
 <div class="card">
 <h2 id="addr-h"></h2><p class="sub" id="addr-sub"></p>
 <form class="row" id="addr-form">
-<input type="text" id="addr-q" autocomplete="off">
+<input type="text" id="addr-q" autocomplete="off" list="addr-suggest" aria-label="Address"><datalist id="addr-suggest"></datalist>
 <select id="addr-radius"><option value="500">500 m</option><option value="800" selected>800 m</option><option value="1500">1.5 km</option><option value="3000">3 km</option></select>
 <button class="primary" type="submit" id="addr-go"></button>
 </form>
+<p><button type="button" id="bookmark-add"></button> <button type="button" id="addr-export"></button></p>
+<div id="bookmark-list"></div>
 <p class="note" id="addr-note"></p>
 </div>
 <div class="grid" id="addr-grid" style="margin-top:14px"></div>
@@ -120,16 +138,26 @@ a{color:var(--accent)}footer{color:var(--muted);font-size:12px;padding:18px;text
 </div>
 </section>
 
+<section id="tab-history" class="hidden">
+<div class="card"><h2 id="history-h"></h2><p class="sub" id="history-sub"></p>
+<div class="bar"><label style="margin:0" id="l-metric"></label>
+<select id="history-metric"><option value="ncdr_alerts">ncdr_alerts</option><option value="warning_stations">warning_stations</option><option value="water_danger">water_danger</option><option value="outage_notices">outage_notices</option><option value="bike_rent">bike_rent</option><option value="bike_docks">bike_docks</option><option value="bus_routes">bus_routes</option></select>
+<button class="primary" id="history-refresh"></button>
+<a href="/api/export/history.csv" id="history-csv"></a></div>
+<div id="history-chart" role="img" aria-label="History chart"></div>
+<div id="history-table"></div><p class="note" id="history-note"></p></div>
+</section>
+
 <section id="tab-road" class="hidden">
 <div class="card"><h2 id="road-h"></h2><div id="road-list"></div><p class="note" id="road-note"></p></div>
 </section>
-</div>
+</main>
 <footer id="foot"></footer>
 
 <script>
 const I18N={
 zh:{title:"台灣開放資料跨套件儀表板",subtitle:"彙總本機水位警戒（8917）、停水停電（8920）、公車（8921）、公共自行車（8922）與 NCDR 警戒；地址一鍵查詢、Telegram 訂閱管理範例、TDX/CWA 金鑰本機管理。非官方發布，offline 不代表無事件。",
-tabs:{dash:"儀表板",addr:"地址一鍵查詢",subs:"訂閱推播中心",keys:"API 金鑰管理",road:"來源與後續規劃"},
+tabs:{dash:"儀表板",addr:"地址一鍵查詢",subs:"訂閱推播中心",keys:"API 金鑰管理",history:"歷史趨勢",road:"來源與後續規劃"},
 lang:"English",busCity:"公車資料集",bikeCity:"自行車資料集",refresh:"重新整理",exportJson:"匯出 JSON",
 updated:"更新於",loading:"載入中…",offline:"離線",error:"錯誤",ok:"正常",openPkg:"開啟套件",latency:"延遲",
 water:"水位警戒",alerts:"NCDR 防災警戒",warnings:"警戒測站（注意以上）",outage:"停水 / 停電",bus:"公車",bike:"公共自行車",
@@ -151,9 +179,11 @@ keysH:"填寫 API 金鑰",keysSub:"TDX（公車/自行車 TDX 資料集）與 CW
 cwaKey:"CWA API Key（中央氣象署）",save:"儲存至本機",check:"驗證金鑰",clear:"清除全部金鑰",
 keysStatus:"目前狀態（遮罩）",set:"已設定",notSet:"未設定",storage:"儲存位置",
 keysNote:"本 API 永不回傳金鑰明文。TDX 金鑰在查詢 TDX 資料集時經標頭轉交本機公車/自行車套件；CWA 金鑰僅在按驗證時送往 CWA 平台本身。請勿在共用電腦儲存金鑰。",
-roadH:"資料來源與後續 8 項規劃",foot:"創作者：HHHuang · MIT 授權 · 無 header logo · 本機服務 127.0.0.1:8925。程式/AI 輸出須經專業判斷，不得作為行政處分之唯一依據；緊急狀況撥打 119。"},
+history:"歷史趨勢",fontSize:"字級",contrast:"高對比",skip:"跳到主要內容",offlineCached:"離線模式：顯示最後快取彙總，時間：",exportCsv:"匯出 CSV",exportReport:"列印報告 / PDF",
+bookmarkAdd:"收藏此地址",addrExport:"匯出查詢 JSON",bookmarks:"常用地址",historyH:"歷史趨勢",historySub:"儀表板彙總快照自動累積於本機（上限 500 筆）；離線指標為空，不補造。",metric:"指標",historyCsv:"匯出歷史 CSV",snapshots:"快照筆數",
+roadH:"資料來源與後續規劃（第 1–5 項已於 v1.1.0 完成）",foot:"創作者：HHHuang · MIT 授權 · 無 header logo · 本機服務 127.0.0.1:8925。程式/AI 輸出須經專業判斷，不得作為行政處分之唯一依據；緊急狀況撥打 119。"},
 en:{title:"Taiwan Open-Data Cross-Package Dashboard",subtitle:"Aggregates the local water-level (8917), utility-outage (8920), bus (8921) and public-bike (8922) packages plus NCDR alerts; one-click address lookup, a Telegram subscription centre example, and local TDX/CWA key management. Unofficial; offline does not mean no events.",
-tabs:{dash:"Dashboard",addr:"Address lookup",subs:"Subscriptions",keys:"API keys",road:"Sources & roadmap"},
+tabs:{dash:"Dashboard",addr:"Address lookup",subs:"Subscriptions",keys:"API keys",history:"History",road:"Sources & roadmap"},
 lang:"Chinese (Traditional)",busCity:"Bus dataset",bikeCity:"Bike dataset",refresh:"Refresh",exportJson:"Export JSON",
 updated:"Updated",loading:"Loading...",offline:"Offline",error:"Error",ok:"OK",openPkg:"Open package",latency:"Latency",
 water:"Water level",alerts:"NCDR disaster alerts",warnings:"Alert stations (watch and above)",outage:"Water / power outages",bus:"Bus",bike:"Public bikes",
@@ -175,7 +205,9 @@ keysH:"Enter API keys",keysSub:"TDX (bus/bike TDX datasets) and CWA (weather) ke
 cwaKey:"CWA API key (Central Weather Administration)",save:"Save locally",check:"Verify keys",clear:"Clear all keys",
 keysStatus:"Current status (masked)",set:"Set",notSet:"Not set",storage:"Storage",
 keysNote:"This API never returns key plaintext. The TDX key is forwarded by header to the local bus/bike packages for TDX datasets; the CWA key is sent only to the CWA platform itself when you verify. Do not store keys on a shared computer.",
-roadH:"Sources and the next 8 roadmap items",foot:"Creator: HHHuang · MIT License · No header logo · Local service 127.0.0.1:8925. Program/AI output needs professional judgment and must not be the sole basis for administrative action; call 119 in an emergency."}};
+history:"History",fontSize:"Font size",contrast:"High contrast",skip:"Skip to main content",offlineCached:"Offline: showing last cached aggregate from ",exportCsv:"Export CSV",exportReport:"Print report / PDF",
+bookmarkAdd:"Save this address",addrExport:"Export lookup JSON",bookmarks:"Saved addresses",historyH:"History trends",historySub:"Dashboard snapshots accumulate locally (cap 500); offline metrics stay empty, never fabricated.",metric:"Metric",historyCsv:"Export history CSV",snapshots:"Snapshots",
+roadH:"Sources and roadmap (items 1-5 done in v1.1.0)",foot:"Creator: HHHuang · MIT License · No header logo · Local service 127.0.0.1:8925. Program/AI output needs professional judgment and must not be the sole basis for administrative action; call 119 in an emergency."}};
 let lang=localStorage.getItem("dash-lang")||"zh";
 const $=id=>document.getElementById(id);
 const t=()=>I18N[lang];
@@ -226,7 +258,12 @@ const v=await r.json();const s=v.sections;
 $("dash-grid").innerHTML=cardWater(s.water_level)+cardAlerts(s.alerts,s.warnings)+cardOutage(s.utility_outage)+cardBus(s.bus,bus)+cardBike(s.bike,bike);
 $("dash-note").textContent=lang==="zh"?v.disclaimer_zh:v.disclaimer_en;
 $("updated").textContent=t().updated+" "+new Date(v.generated_at_epoch*1000).toLocaleTimeString();
-}catch(e){$("dash-grid").innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p></div>`}
+localStorage.setItem("dash-last",JSON.stringify(v));$("offline-banner").classList.add("hidden");
+}catch(e){const cached=localStorage.getItem("dash-last");
+if(cached){const v=JSON.parse(cached);const s=v.sections;const bus=$("bus-city").value,bike=$("bike-city").value;
+$("dash-grid").innerHTML=cardWater(s.water_level)+cardAlerts(s.alerts,s.warnings)+cardOutage(s.utility_outage)+cardBus(s.bus,bus)+cardBike(s.bike,bike);
+$("offline-banner").textContent=t().offlineCached+new Date(v.generated_at_epoch*1000).toLocaleString();$("offline-banner").classList.remove("hidden");}
+else{$("dash-grid").innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p></div>`}}
 }
 
 async function loadAddress(ev){ev.preventDefault();
@@ -234,7 +271,7 @@ const q=$("addr-q").value.trim();if(q.length<2)return;
 $("addr-grid").innerHTML=`<div class="card">${t().loading}</div>`;
 const bus=$("bus-city").value,bike=$("bike-city").value,radius=$("addr-radius").value;
 const r=await fetch(`/api/address?q=${encodeURIComponent(q)}&bus_city=${encodeURIComponent(bus)}&bike_city=${encodeURIComponent(bike)}&radius=${radius}`);
-const v=await r.json();const s=v.sections||{};
+const v=await r.json();lastAddress=v;const s=v.sections||{};
 const out=s.utility_outage||{},bk=s.bike||{},bs=s.bus||{},wa=s.water_level||{};
 const outRows=((out.data||{}).matches||[]).map(m=>`<tr><td>${esc(m.kind||"")}</td><td>${lang==="zh"?esc((m.county||"")+(m.district||"")):esc(t().upstreamZh)}</td><td>${esc(m.start||"")} ~ ${esc(m.end||"")}</td><td>${esc(m.status||"")}</td></tr>`).join("");
 const bikeRows=((bk.data||{}).stations||[]).map(x=>`<tr><td>${esc(up(x.name_zh,x.name_en))||esc(t().upstreamZh)}</td><td>${x.distance_m!=null?Math.round(x.distance_m)+" m":"—"}</td><td>${x.rent_bikes??"—"}</td><td>${x.return_docks??"—"}</td></tr>`).join("");
@@ -249,7 +286,7 @@ $("addr-grid").innerHTML=`
 $("addr-note").textContent=(lang==="zh"?v.note_zh:v.note_en)||t().addrNote;
 }
 
-let topics=[];
+let topics=[];let lastAddress=null;let fontMode=localStorage.getItem("dash-font")||"normal";let contrastMode=localStorage.getItem("dash-contrast")==="1";
 async function loadSubs(){
 const r=await fetch("/api/subscriptions");const v=await r.json();topics=v.topics||[];
 $("sub-topic").innerHTML=topics.map(x=>`<option value="${esc(x.id)}">${esc(lang==="zh"?x.name_zh:x.name_en)}</option>`).join("");
@@ -310,6 +347,38 @@ $("road-list").innerHTML=`<table>${(v.services||[]).map(s=>`<tr><td><a href="${e
 $("road-note").textContent=lang==="zh"?v.verified_zh:v.verified_en;
 }
 
+async function loadHistory(){
+try{const r=await fetch("/api/history");const v=await r.json();const snaps=v.snapshots||[];const metric=$("history-metric").value;
+const pts=snaps.map(x=>({ts:x.ts,val:x.metrics?x.metrics[metric]:null})).filter(x=>typeof x.val==="number");
+let chart=`<p class="sub">${t().noData}</p>`;
+if(pts.length){const max=Math.max(...pts.map(x=>x.val),1),min=Math.min(...pts.map(x=>x.val),0);
+const coords=pts.map((x,i)=>`${(pts.length===1?300:i*(600/(pts.length-1))).toFixed(1)},${(170-((x.val-min)/((max-min)||1))*150).toFixed(1)}`).join(" ");
+chart=`<svg viewBox="0 0 600 190" width="100%" height="190" role="img" aria-label="${esc(metric)}"><polyline fill="none" stroke="#0b6e6e" stroke-width="3" points="${coords}"/><text x="8" y="18" font-size="13">${esc(metric)} max ${max}</text></svg>`;}
+$("history-chart").innerHTML=chart;
+$("history-table").innerHTML=`<p class="sub">${t().snapshots}: ${snaps.length}</p>`+(snaps.length?`<table>${snaps.slice(-10).reverse().map(x=>`<tr><td>${new Date(x.ts*1000).toLocaleString()}</td><td>${esc(x.bus_city)}/${esc(x.bike_city)}</td><td>${esc(metric)}: ${x.metrics&&x.metrics[metric]!=null?x.metrics[metric]:"—"}</td></tr>`).join("")}</table>`:"");
+$("history-note").textContent=lang==="zh"?v.note_zh:v.note_en;
+}catch(e){$("history-chart").innerHTML=`<p class="err">${esc(e.message)}</p>`}
+}
+async function loadBookmarks(){
+try{const r=await fetch("/api/bookmarks");const v=await r.json();const list=v.bookmarks||[];
+$("bookmark-list").innerHTML=list.length?`<h3>${t().bookmarks}</h3><table>${list.map(b=>`<tr><td><button data-bm="${esc(b.query)}">${esc(b.label)}</button></td><td><button data-bmdel="${esc(b.id)}">${t().del}</button></td></tr>`).join("")}</table>`:"";
+document.querySelectorAll("[data-bm]").forEach(b=>b.onclick=()=>{$("addr-q").value=b.dataset.bm;$("addr-form").requestSubmit()});
+document.querySelectorAll("[data-bmdel]").forEach(b=>b.onclick=async()=>{await fetch("/api/bookmarks/"+encodeURIComponent(b.dataset.bmdel),{method:"DELETE"});loadBookmarks()});
+}catch(e){}
+}
+async function suggestAddress(){
+const q=$("addr-q").value.trim();if(q.length<1)return;
+try{const r=await fetch("/api/address/suggest?q="+encodeURIComponent(q));const v=await r.json();
+const opts=[...((v.parsed||{}).suggestions||[]),...((v.bookmarks||[]).map(b=>b.query))];
+$("addr-suggest").innerHTML=[...new Set(opts)].map(x=>`<option value="${esc(x)}">`).join("");
+}catch(e){}
+}
+function applyA11y(){
+document.body.classList.toggle("font-large",fontMode==="large");
+document.body.classList.toggle("font-xlarge",fontMode==="xlarge");
+document.body.classList.toggle("contrast",contrastMode);
+$("contrast-btn").setAttribute("aria-pressed",contrastMode?"true":"false");
+}
 function applyLang(){
 document.documentElement.lang=lang==="zh"?"zh-Hant":"en";document.title=t().title;
 $("t-title").textContent=t().title;$("t-subtitle").textContent=t().subtitle;
@@ -327,17 +396,33 @@ $("subs-list-h").textContent=t().subsList;$("subs-csv").textContent=t().subsCsv;
 $("keys-h").textContent=t().keysH;$("keys-sub").textContent=t().keysSub;$("l-cwa").textContent=t().cwaKey;
 $("keys-save").textContent=t().save;$("keys-check").textContent=t().check;$("keys-clear").textContent=t().clear;
 $("keys-status-h").textContent=t().keysStatus;$("road-h").textContent=t().roadH;$("foot").textContent=t().foot;
-loadDash();loadSubs();loadKeys();loadRoad();
+$("font-btn").textContent=t().fontSize;$("contrast-btn").textContent=t().contrast;$("skip-link").textContent=t().skip;
+$("export-csv").textContent=t().exportCsv;$("export-report").textContent=t().exportReport;
+$("export-report").href="/api/export/report.html?lang="+lang;
+$("bookmark-add").textContent=t().bookmarkAdd;$("addr-export").textContent=t().addrExport;
+$("history-h").textContent=t().historyH;$("history-sub").textContent=t().historySub;
+$("l-metric").textContent=t().metric;$("history-refresh").textContent=t().refresh;$("history-csv").textContent=t().historyCsv;
+applyA11y();loadDash();loadSubs();loadKeys();loadRoad();loadHistory();loadBookmarks();
 }
 document.querySelectorAll(".tab").forEach(b=>b.onclick=()=>{
 document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected",x===b?"true":"false"));
-["dash","addr","subs","keys","road"].forEach(id=>$("tab-"+id).classList.toggle("hidden",id!==b.dataset.tab));
+["dash","addr","subs","keys","history","road"].forEach(id=>$("tab-"+id).classList.toggle("hidden",id!==b.dataset.tab));
 });
 $("lang-btn").onclick=()=>{lang=lang==="zh"?"en":"zh";localStorage.setItem("dash-lang",lang);applyLang()};
 $("refresh").onclick=loadDash;$("bus-city").onchange=loadDash;$("bike-city").onchange=loadDash;
 $("addr-form").onsubmit=loadAddress;$("sub-form").onsubmit=addSub;
 $("sub-preview").onclick=()=>previewSub(null);
 $("keys-form").onsubmit=saveKeys;$("keys-check").onclick=checkKeys;$("keys-clear").onclick=clearKeys;
+$("font-btn").onclick=()=>{fontMode=fontMode==="normal"?"large":fontMode==="large"?"xlarge":"normal";localStorage.setItem("dash-font",fontMode);applyA11y()};
+$("contrast-btn").onclick=()=>{contrastMode=!contrastMode;localStorage.setItem("dash-contrast",contrastMode?"1":"0");applyA11y()};
+$("history-refresh").onclick=loadHistory;$("history-metric").onchange=loadHistory;
+$("addr-q").addEventListener("input",suggestAddress);
+$("bookmark-add").onclick=async()=>{const q=$("addr-q").value.trim();if(q.length<2)return;
+await fetch("/api/bookmarks",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({label:q,query:q})});loadBookmarks()};
+$("addr-export").onclick=()=>{if(!lastAddress)return;const blob=new Blob([JSON.stringify(lastAddress,null,2)],{type:"application/json"});
+const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="address-lookup.json";a.click();URL.revokeObjectURL(a.href)};
+document.addEventListener("keydown",e=>{if(e.altKey&&["1","2","3","4","5","6"].includes(e.key)){const tabs=document.querySelectorAll(".tab");const b=tabs[Number(e.key)-1];if(b)b.click()}});
+if("serviceWorker" in navigator){navigator.serviceWorker.register("/sw.js").catch(()=>{})}
 applyLang();
 </script>
 </body>

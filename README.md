@@ -105,3 +105,12 @@ Limits: quality depends on the sister packages running and their upstreams; outa
 Roadmap: (1) offline PWA, (2) CSV/PDF export, (3) better address search, (4) history trends, (5) accessibility, (6) more packages and a CWA weather layer, (7) scheduled subscription push, (8) scheduled key health checks.
 
 See [docs/API.md](docs/API.md), [SKILL.md](SKILL.md), [mcp/README.md](mcp/README.md), [examples/](examples/) and [telegram/README.md](telegram/README.md). Run `cargo test` (7 unit tests), `python3 telegram/test_bot.py` and `cargo build --release`; systemd socket-activation examples are in `systemd/`.
+
+## v1.1.0 第二批 / Batch 2
+
+- 離線 PWA：`manifest.webmanifest` + service worker 快取儀表板殼與最後彙總，離線顯示快取時間戳；可加入主畫面。
+- 匯出報告：儀表板 JSON/CSV、歷史 CSV、地址查詢 JSON、可列印報告（另存 PDF）。
+- 地址搜尋強化：正規化（台→臺）、22 縣市自動判讀、搜尋建議、常用地址書籤（本機儲存）。
+- 歷史趨勢：彙總快照自動累積（上限 500 筆）、趨勢圖與表格、CSV 匯出；離線指標為 null 不補造。
+- 無障礙大字版：字級三段、高對比、跳到主要內容、焦點框、Alt+1..6 切換分頁、ARIA 標籤。
+- Offline PWA (manifest + service worker caching the shell and last aggregate with timestamp), exports (dashboard JSON/CSV, history CSV, address JSON, printable report / save as PDF), better address search (normalization, 22-county detection, suggestions, local bookmarks), history snapshots with trend chart, and accessibility (three font sizes, high contrast, skip link, focus ring, Alt+1..6 tabs, ARIA labels).

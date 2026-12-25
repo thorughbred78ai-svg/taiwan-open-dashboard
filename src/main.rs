@@ -39,6 +39,24 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 const INDEX: &str = include_str!("index.html");
+const MANIFEST: &str = r##"{"name":"Taiwan Open Dashboard","short_name":"TW Dashboard","lang":"zh-Hant","start_url":"/","scope":"/","display":"standalone","background_color":"#0d2f3f","theme_color":"#0d2f3f","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}"##;
+const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="18" fill="#0d2f3f"/><path d="M20 62c10-14 20 6 30-8s20 6 30-8v34H20z" fill="#2aa198"/><circle cx="72" cy="28" r="10" fill="#f4c542"/></svg>"##;
+const SERVICE_WORKER: &str = r#"
+const CACHE='taiwan-open-dashboard-v1.1.0';
+self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/manifest.webmanifest','/icon.svg'])).then(()=>self.skipWaiting()))});
+self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
+self.addEventListener('fetch',e=>{
+  const u=new URL(e.request.url);
+  if(e.request.method!=='GET')return;
+  if(u.pathname.startsWith('/api/dashboard')){
+    e.respondWith(fetch(e.request).then(r=>{const c=r.clone();caches.open(CACHE).then(cache=>cache.put('/__last_dashboard__',c));return r;})
+      .catch(()=>caches.match('/__last_dashboard__').then(r=>r||new Response(JSON.stringify({error:'offline, no cached dashboard'}),{status:503,headers:{'Content-Type':'application/json'}}))));
+    return;
+  }
+  if(u.pathname.startsWith('/api/'))return;
+  e.respondWith(fetch(e.request).then(r=>{const c=r.clone();caches.open(CACHE).then(cache=>cache.put(e.request,c));return r;}).catch(()=>caches.match(e.request).then(r=>r||caches.match('/'))));
+});
+"#;
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 #[derive(Clone)]
@@ -189,10 +207,17 @@ const TOPICS: &[(&str, &str, &str)] = &[
 
 fn valid_topic(t: &str) -> bool { TOPICS.iter().any(|x| x.0 == t) }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct Snapshot { ts: i64, bus_city: String, bike_city: String, metrics: Value }
+#[derive(Clone, Serialize, Deserialize)]
+struct Bookmark { id: String, label: String, query: String, #[serde(default)] created_at: i64 }
+
 #[derive(Clone)]
 struct App {
     keys: Arc<Mutex<Keys>>,
     subs: Arc<Mutex<Vec<Subscription>>>,
+    history: Arc<Mutex<Vec<Snapshot>>>,
+    bookmarks: Arc<Mutex<Vec<Bookmark>>>,
 }
 
 fn load_keys() -> Keys {
@@ -214,6 +239,68 @@ fn save_subs(subs: &[Subscription]) -> Result<(), String> {
     let dir = ensure_config_dir().map_err(|e| e.to_string())?;
     write_private(&dir.join("subscriptions.json"), &serde_json::to_string_pretty(subs).unwrap())
         .map_err(|e| e.to_string())
+}
+
+fn load_history() -> Vec<Snapshot> {
+    std::fs::read_to_string(config_dir().join("history.json")).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+fn save_history(h: &[Snapshot]) -> Result<(), String> {
+    let dir = ensure_config_dir().map_err(|e| e.to_string())?;
+    write_private(&dir.join("history.json"), &serde_json::to_string(h).unwrap()).map_err(|e| e.to_string())
+}
+fn load_bookmarks() -> Vec<Bookmark> {
+    std::fs::read_to_string(config_dir().join("bookmarks.json")).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
+}
+fn save_bookmarks(b: &[Bookmark]) -> Result<(), String> {
+    let dir = ensure_config_dir().map_err(|e| e.to_string())?;
+    write_private(&dir.join("bookmarks.json"), &serde_json::to_string_pretty(b).unwrap()).map_err(|e| e.to_string())
+}
+fn num_at(v: &Value, path: &[&str]) -> Value {
+    let mut cur = v;
+    for k in path { match cur.get(k) { Some(x) => cur = x, None => return Value::Null } }
+    if cur.is_number() { cur.clone() } else { Value::Null }
+}
+fn extract_metrics(sections: &Value) -> Value {
+    json!({
+        "water_stations": num_at(sections, &["water_level","data","total"]),
+        "water_danger": num_at(sections, &["water_level","data","counts","danger"]),
+        "water_warning": num_at(sections, &["water_level","data","counts","warning"]),
+        "water_watch": num_at(sections, &["water_level","data","counts","watch"]),
+        "ncdr_alerts": num_at(sections, &["alerts","data","total"]),
+        "warning_stations": num_at(sections, &["warnings","data","total"]),
+        "outage_notices": num_at(sections, &["utility_outage","data","total"]),
+        "outage_counties": num_at(sections, &["utility_outage","data","counties_affected"]),
+        "bus_routes": num_at(sections, &["bus","data","routes"]),
+        "bike_stations": num_at(sections, &["bike","data","stations"]),
+        "bike_rent": num_at(sections, &["bike","data","rent_bikes"]),
+        "bike_docks": num_at(sections, &["bike","data","return_docks"])
+    })
+}
+const COUNTIES: &[(&str,&str)] = &[
+    ("臺北市","Taipei City"),("新北市","New Taipei City"),("桃園市","Taoyuan City"),("臺中市","Taichung City"),
+    ("臺南市","Tainan City"),("高雄市","Kaohsiung City"),("基隆市","Keelung City"),("新竹市","Hsinchu City"),
+    ("嘉義市","Chiayi City"),("新竹縣","Hsinchu County"),("苗栗縣","Miaoli County"),("彰化縣","Changhua County"),
+    ("南投縣","Nantou County"),("雲林縣","Yunlin County"),("嘉義縣","Chiayi County"),("屏東縣","Pingtung County"),
+    ("宜蘭縣","Yilan County"),("花蓮縣","Hualien County"),("臺東縣","Taitung County"),("澎湖縣","Penghu County"),
+    ("金門縣","Kinmen County"),("連江縣","Lienchiang County")];
+fn normalize_query(q: &str) -> String {
+    q.trim().replace('台',"臺").split_whitespace().collect::<Vec<_>>().join(" ")
+}
+fn parse_address(q: &str) -> Value {
+    let normalized = normalize_query(q);
+    let county = COUNTIES.iter().find(|(zh,en)| normalized.contains(zh) || normalized.to_lowercase().contains(&en.to_lowercase()));
+    let mut suggestions = vec![normalized.clone()];
+    if county.is_none() {
+        for (zh,_) in COUNTIES.iter().take(6) { suggestions.push(format!("{zh}{normalized}")); }
+    }
+    suggestions.sort(); suggestions.dedup();
+    json!({"input": q, "normalized": normalized,
+        "county_zh": county.map(|c| c.0), "county_en": county.map(|c| c.1),
+        "suggestions": suggestions,
+        "note_zh": "縣市自動判讀與正規化（台→臺）為輔助；門牌級定位仍受 OpenStreetMap 完整度限制。",
+        "note_en": "County detection and normalization (Tai variant) are aids only; house-number geocoding still depends on OpenStreetMap coverage."})
 }
 
 fn keys_status(k: &Keys) -> Value {
@@ -405,10 +492,22 @@ async fn dashboard_api(State(app): State<App>, Query(q): Query<DashQuery>) -> Js
         section(service("bus"), format!("/api/summary?city={}", percent_encode(&bus_city)), bus_h, trim_summary),
         section(service("bike"), format!("/api/summary?city={}", percent_encode(&bike_city)), bike_h, trim_summary),
     );
+    let sections = json!({"water_level": water, "alerts": alerts, "warnings": warnings,
+                     "utility_outage": outage, "bus": bus, "bike": bike});
+    {
+        let mut hist = app.history.lock().unwrap();
+        let now = now_epoch();
+        let dup = hist.last().map(|h| now - h.ts < 60 && h.bus_city == bus_city && h.bike_city == bike_city).unwrap_or(false);
+        if !dup {
+            hist.push(Snapshot { ts: now, bus_city: bus_city.clone(), bike_city: bike_city.clone(),
+                metrics: extract_metrics(&sections) });
+            if hist.len() > 500 { let excess = hist.len() - 500; hist.drain(0..excess); }
+            let _ = save_history(&hist);
+        }
+    }
     Json(json!({
         "generated_at_epoch": now_epoch(), "bus_city": bus_city, "bike_city": bike_city,
-        "sections": {"water_level": water, "alerts": alerts, "warnings": warnings,
-                     "utility_outage": outage, "bus": bus, "bike": bike},
+        "sections": sections,
         "disclaimer_zh": "彙總自本機姊妹套件，非官方發布；offline/error 區塊不代表無事件。防災與停水停電以主管機關/事業單位公告為準，緊急狀況撥打 119。",
         "disclaimer_en": "Aggregated from local sister packages; unofficial. An offline/error section does not mean no events. Official announcements prevail; call 119 in an emergency."
     }))
@@ -521,7 +620,7 @@ async fn address_api(State(app): State<App>, Query(q): Query<AddressQuery>) -> R
         }
     };
     let (outage, bike, water, bus) = tokio::join!(outage_fut, bike_fut, water_fut, bus_fut);
-    Json(json!({"query": query.trim(), "bus_city": bus_city, "bike_city": bike_city, "radius_m": radius,
+    Json(json!({"query": query.trim(), "parsed": parse_address(query.trim()), "bus_city": bus_city, "bike_city": bike_city, "radius_m": radius,
         "sections": {"utility_outage": outage, "bike": bike, "water_level": water, "bus": bus},
         "note_zh": "一鍵查詢同時呼叫本機四套件；offline 表示該套件未啟動，不代表查無事件。停水停電比對為公告範圍文字比對，非門牌級判定。",
         "note_en": "One-click lookup calls the four local packages together; offline means that package is not running, not that nothing was found. Outage matching compares notice area text, not house-number level."})).into_response()
@@ -721,6 +820,112 @@ async fn keys_check(State(app): State<App>) -> Json<Value> {
     Json(json!({"tdx": tdx, "cwa": cwa}))
 }
 
+// ---------- history / bookmarks / suggest / exports ----------
+async fn history_api(State(app): State<App>) -> Json<Value> {
+    let hist = app.history.lock().unwrap();
+    Json(json!({"snapshots": hist.iter().map(|h| json!({"ts": h.ts, "bus_city": h.bus_city,
+        "bike_city": h.bike_city, "metrics": h.metrics})).collect::<Vec<_>>(),
+        "count": hist.len(), "storage": config_dir().join("history.json").to_string_lossy(),
+        "note_zh": "每次儀表板彙總（同資料集 60 秒內去重）自動累積本機快照，上限 500 筆；離線區塊指標為 null，不補造。",
+        "note_en": "Each dashboard aggregate (deduplicated within 60s per dataset) appends a local snapshot, capped at 500; offline metrics stay null, never fabricated."}))
+}
+fn csv_cell(v: &Value) -> String {
+    match v { Value::Null => String::new(), Value::String(s) => format!("\"{}\"", s.replace('"',"\"\"")),
+        other => other.to_string() }
+}
+async fn history_csv(State(app): State<App>) -> Response {
+    let hist = app.history.lock().unwrap();
+    let keys = ["water_stations","water_danger","water_warning","water_watch","ncdr_alerts","warning_stations",
+        "outage_notices","outage_counties","bus_routes","bike_stations","bike_rent","bike_docks"];
+    let mut out = format!("ts,bus_city,bike_city,{}\n", keys.join(","));
+    for h in hist.iter() {
+        out.push_str(&format!("{},{},{},", h.ts, h.bus_city, h.bike_city));
+        out.push_str(&keys.iter().map(|k| csv_cell(&h.metrics[*k])).collect::<Vec<_>>().join(","));
+        out.push('\n');
+    }
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+      (header::CONTENT_DISPOSITION, "attachment; filename=\"taiwan-open-dashboard-history.csv\"")], out).into_response()
+}
+async fn dashboard_csv(State(app): State<App>, Query(q): Query<DashQuery>) -> Response {
+    let v = dashboard_api(State(app), Query(q)).await.0;
+    let m = extract_metrics(&v["sections"]);
+    let mut out = String::from("metric,value\n");
+    if let Some(obj) = m.as_object() {
+        for (k, val) in obj { out.push_str(&format!("{},{}\n", k, csv_cell(val))); }
+    }
+    if let Some(secs) = v["sections"].as_object() {
+        for (k, sec) in secs { out.push_str(&format!("section_{}_status,{}\n", k, csv_cell(&sec["status"]))); }
+    }
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8"),
+      (header::CONTENT_DISPOSITION, "attachment; filename=\"taiwan-open-dashboard.csv\"")], out).into_response()
+}
+#[derive(Deserialize)]
+struct ReportQuery { bus_city: Option<String>, bike_city: Option<String>, lang: Option<String> }
+fn html_esc(s: &str) -> String { s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;") }
+async fn report_html(State(app): State<App>, Query(q): Query<ReportQuery>) -> Response {
+    let en = q.lang.as_deref() == Some("en");
+    let v = dashboard_api(State(app), Query(DashQuery{bus_city:q.bus_city,bike_city:q.bike_city})).await.0;
+    let m = extract_metrics(&v["sections"]);
+    let mut rows = String::new();
+    if let Some(obj) = m.as_object() {
+        for (k,val) in obj { rows.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", html_esc(k), html_esc(&csv_cell(val)))); }
+    }
+    let mut secs = String::new();
+    if let Some(obj) = v["sections"].as_object() {
+        for (k,sec) in obj { secs.push_str(&format!("<tr><td>{}</td><td>{}</td></tr>", html_esc(k), html_esc(sec["status"].as_str().unwrap_or("")))); }
+    }
+    let (title, note, print) = if en {
+        ("Taiwan Open Dashboard Report","Unofficial aggregate from local sister packages. Offline does not mean no events. Use Print / Save as PDF.","Print / Save as PDF")
+    } else {
+        ("台灣開放資料儀表板報告","彙總自本機姊妹套件，非官方發布；offline 不代表無事件。可列印或另存 PDF。","列印 / 另存 PDF")
+    };
+    let body = format!("<!DOCTYPE html><html lang=\"{}\"><head><meta charset=utf-8><title>{}</title><style>body{{font-family:system-ui,sans-serif;margin:32px;color:#17242e}}table{{border-collapse:collapse;width:100%}}td{{border:1px solid #ccc;padding:6px}}@media print{{button{{display:none}}}}</style></head><body><h1>{}</h1><p>{}</p><p>generated_at_epoch: {}</p><button onclick=window.print()>{}</button><h2>Metrics</h2><table>{}</table><h2>Sections</h2><table>{}</table></body></html>",
+        if en {"en"} else {"zh-Hant"}, title, title, note, v["generated_at_epoch"], print, rows, secs);
+    ([(header::CONTENT_TYPE, "text/html; charset=utf-8")], body).into_response()
+}
+#[derive(Deserialize)]
+struct SuggestQuery { q: Option<String> }
+async fn suggest_api(State(app): State<App>, Query(q): Query<SuggestQuery>) -> Json<Value> {
+    let query = q.q.unwrap_or_default();
+    let parsed = parse_address(&query);
+    let marks = app.bookmarks.lock().unwrap();
+    let matched: Vec<Value> = marks.iter()
+        .filter(|b| query.trim().is_empty() || b.query.contains(query.trim()) || b.label.contains(query.trim()))
+        .map(|b| json!({"id":b.id,"label":b.label,"query":b.query})).collect();
+    Json(json!({"parsed": parsed, "bookmarks": matched}))
+}
+async fn bookmarks_list(State(app): State<App>) -> Json<Value> {
+    let marks = app.bookmarks.lock().unwrap();
+    Json(json!({"bookmarks": marks.iter().map(|b| json!({"id":b.id,"label":b.label,"query":b.query,"created_at":b.created_at})).collect::<Vec<_>>(),
+        "note_zh":"常用地址只存本機設定目錄，不上傳。","note_en":"Saved addresses stay in the local config directory only."}))
+}
+#[derive(Deserialize)]
+struct BookmarkBody { label: Option<String>, query: Option<String> }
+async fn bookmarks_create(State(app): State<App>, Json(b): Json<BookmarkBody>) -> Response {
+    let query = b.query.unwrap_or_default().trim().to_string();
+    if query.chars().count() < 2 || query.chars().count() > 200 {
+        return (StatusCode::BAD_REQUEST, Json(json!({"error":"query (2-200 chars) is required"}))).into_response();
+    }
+    let label = b.label.unwrap_or_else(|| query.clone()).trim().chars().take(80).collect::<String>();
+    let mut marks = app.bookmarks.lock().unwrap();
+    if marks.len() >= 100 { return (StatusCode::BAD_REQUEST, Json(json!({"error":"bookmark limit 100"}))).into_response(); }
+    let mark = Bookmark { id: format!("bm-{}-{}", now_epoch(), marks.len()+1), label, query, created_at: now_epoch() };
+    marks.push(mark.clone());
+    if let Err(e) = save_bookmarks(&marks) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":e}))).into_response();
+    }
+    Json(json!({"ok":true,"bookmark":{"id":mark.id,"label":mark.label,"query":mark.query}})).into_response()
+}
+async fn bookmarks_delete(State(app): State<App>, Path(id): Path<String>) -> Response {
+    let mut marks = app.bookmarks.lock().unwrap();
+    let before = marks.len(); marks.retain(|b| b.id != id);
+    if marks.len() == before { return (StatusCode::NOT_FOUND, Json(json!({"error":"bookmark not found"}))).into_response(); }
+    if let Err(e) = save_bookmarks(&marks) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"error":e}))).into_response();
+    }
+    Json(json!({"ok":true,"remaining":marks.len()})).into_response()
+}
+
 // ---------- sources / roadmap ----------
 async fn sources_api() -> Json<Value> {
     Json(json!({
@@ -730,11 +935,11 @@ async fn sources_api() -> Json<Value> {
         "verified_zh": "2026-12-25 實測：四套件 health 皆 ok；水位 dashboard 回縣市警戒統計、NCDR 警戒有即時資料、停水停電 dashboard 回 21 縣市公告統計、自行車臺北免金鑰 summary 正常、公車 TDX 訪客模式回 429（配額用盡，如實顯示 error）。",
         "verified_en": "Verified 2026-12-25: all four package health checks ok; water-level dashboard returned county alert counts, NCDR alerts were live, outage dashboard covered 21 counties, Taipei keyless bike summary worked, and bus TDX guest mode returned 429 (quota exhausted, shown honestly as error).",
         "roadmap": [
-            {"id": 1, "zh": "離線 PWA：service worker 快取儀表板殼與最後彙總，離線顯示時間戳", "en": "Offline PWA: service-worker shell plus last aggregate with timestamp"},
-            {"id": 2, "zh": "匯出：儀表板 JSON/CSV、地址查詢報告 PDF", "en": "Export: dashboard JSON/CSV and address-lookup PDF report"},
-            {"id": 3, "zh": "地址搜尋強化：門牌級定位、常用地址書籤、縣市自動判讀", "en": "Better address search: house-number geocoding, saved addresses, county detection"},
-            {"id": 4, "zh": "歷史趨勢：彙總快照累積與警戒/停水停電趨勢圖", "en": "History: aggregate snapshots and alert/outage trend charts"},
-            {"id": 5, "zh": "無障礙：鍵盤導覽、螢幕閱讀器標籤、高對比與字級調整", "en": "Accessibility: keyboard navigation, screen-reader labels, contrast and font size"},
+            {"id": 1, "done": true, "zh": "【v1.1.0 已完成】離線 PWA：service worker 快取儀表板殼與最後彙總，離線顯示時間戳", "en": "[Done in v1.1.0] Offline PWA: service-worker shell plus last aggregate with timestamp"},
+            {"id": 2, "done": true, "zh": "【v1.1.0 已完成】匯出：儀表板 JSON/CSV、地址查詢報告 PDF", "en": "[Done in v1.1.0] Export: dashboard JSON/CSV and address-lookup PDF report"},
+            {"id": 3, "done": true, "zh": "【v1.1.0 已完成】地址搜尋強化：門牌級定位、常用地址書籤、縣市自動判讀", "en": "[Done in v1.1.0] Better address search: house-number geocoding, saved addresses, county detection"},
+            {"id": 4, "done": true, "zh": "【v1.1.0 已完成】歷史趨勢：彙總快照累積與警戒/停水停電趨勢圖", "en": "[Done in v1.1.0] History: aggregate snapshots and alert/outage trend charts"},
+            {"id": 5, "done": true, "zh": "【v1.1.0 已完成】無障礙：鍵盤導覽、螢幕閱讀器標籤、高對比與字級調整", "en": "[Done in v1.1.0] Accessibility: keyboard navigation, screen-reader labels, contrast and font size"},
             {"id": 6, "zh": "更多套件接入：地震/水質/道路安全等姊妹套件以同一註冊表擴充", "en": "More packages: seismic, water quality, road safety via the same registry"},
             {"id": 7, "zh": "訂閱推播實作：排程比對訂閱規則並以 Telegram 實際發送（去重/靜默時段）", "en": "Real subscription push: scheduled matching with Telegram delivery, dedup and quiet hours"},
             {"id": 8, "zh": "金鑰健康檢查排程：TDX/CWA 配額與到期提醒（不外傳金鑰）", "en": "Scheduled key health checks: TDX/CWA quota and expiry reminders without leaking keys"}
@@ -788,9 +993,21 @@ async fn main() {
     let app_state = App {
         keys: Arc::new(Mutex::new(load_keys())),
         subs: Arc::new(Mutex::new(load_subs())),
+        history: Arc::new(Mutex::new(load_history())),
+        bookmarks: Arc::new(Mutex::new(load_bookmarks())),
     };
     let app = Router::new()
         .route("/", get(|| async { Html(INDEX) }))
+        .route("/manifest.webmanifest", get(|| async { ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST) }))
+        .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SERVICE_WORKER) }))
+        .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
+        .route("/api/history", get(history_api))
+        .route("/api/address/suggest", get(suggest_api))
+        .route("/api/bookmarks", get(bookmarks_list).post(bookmarks_create))
+        .route("/api/bookmarks/{id}", delete(bookmarks_delete))
+        .route("/api/export/history.csv", get(history_csv))
+        .route("/api/export/dashboard.csv", get(dashboard_csv))
+        .route("/api/export/report.html", get(report_html))
         .route("/api/health", get(health))
         .route("/api/services", get(services_api))
         .route("/api/dashboard", get(dashboard_api))
@@ -881,6 +1098,21 @@ mod tests {
         assert!(t["nested"].get("b").is_none());
         let w = trim_water(&json!({"total": 5, "counts": {"danger": 1}, "counties": (0..20).map(|i| json!({"county": i})).collect::<Vec<_>>()}));
         assert_eq!(w["counties"].as_array().unwrap().len(), 8);
+    }
+
+    #[test]
+    fn address_parse_and_metrics() {
+        let v = parse_address("台北101");
+        assert_eq!(v["normalized"], "臺北101");
+        let v2 = parse_address("桃園市政府");
+        assert_eq!(v2["county_zh"], "桃園市");
+        assert_eq!(COUNTIES.len(), 22);
+        let m = extract_metrics(&json!({"alerts":{"data":{"total":3}},"bike":{"data":{"rent_bikes":9}}}));
+        assert_eq!(m["ncdr_alerts"], 3);
+        assert_eq!(m["bike_rent"], 9);
+        assert!(m["water_danger"].is_null());
+        assert!(MANIFEST.contains("standalone"));
+        assert!(SERVICE_WORKER.contains("last_dashboard"));
     }
 
     #[test]

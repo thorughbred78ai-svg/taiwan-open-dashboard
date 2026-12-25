@@ -61,3 +61,11 @@ before calling them.
   標頭經 curl 設定檔 stdin 傳入，不出現在命令列。
 - CWA 金鑰僅在使用者按驗證時送往 `opendata.cwa.gov.tw` 本身。
 - 申請金鑰：TDX <https://tdx.transportdata.tw/>、CWA <https://opendata.cwa.gov.tw/>。
+
+## v1.1.0
+
+- `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icon.svg` — PWA offline shell.
+- `GET /api/history` — local aggregate snapshots (cap 500); `GET /api/export/history.csv`.
+- `GET /api/export/dashboard.csv`, `GET /api/export/report.html?lang=zh|en` — printable report (save as PDF).
+- `GET /api/address/suggest?q=` — normalization, county detection, suggestions.
+- `GET/POST /api/bookmarks`, `DELETE /api/bookmarks/{id}` — saved addresses, local only.
