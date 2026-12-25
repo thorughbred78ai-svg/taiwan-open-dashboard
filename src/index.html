@@ -21,7 +21,7 @@ button.tab[aria-selected="true"]{background:#0d2f3f;color:#fff}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px}
 .card h2{margin:0 0 4px;font-size:17px}.card h3{margin:14px 0 6px;font-size:14px}
 .sub{color:var(--muted);font-size:12px}.pill{display:inline-block;padding:2px 9px;border-radius:99px;color:#fff;font-size:12px;font-weight:600}
-.pill.ok{background:var(--ok)}.pill.error{background:var(--bad)}.pill.offline{background:var(--off)}
+.pill.ok{background:var(--ok)}.pill.error{background:var(--bad)}.pill.offline{background:var(--off)}.pill.not_set{background:var(--warn)}
 .kpis{display:flex;flex-wrap:wrap;gap:14px;margin:10px 0}.kpi b{font-size:22px;display:block}.kpi span{color:var(--muted);font-size:12px}
 table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 6px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
 .err{color:var(--bad);font-size:13px;word-break:break-word}.note{color:var(--muted);font-size:12px;line-height:1.6}
@@ -63,6 +63,8 @@ body.contrast header{background:#000}body.contrast button,body.contrast select,b
 <div class="bar">
 <label style="margin:0" id="l-bus-city"></label>
 <select id="bus-city"><option>TaipeiOpen</option><option>NewTaipeiOpen</option><option>TaoyuanOpen</option><option>Taipei</option><option>Taoyuan</option><option>Taichung</option><option>Tainan</option><option>Kaohsiung</option></select>
+<label style="margin:0" id="l-weather-county"></label>
+<select id="weather-county"></select>
 <label style="margin:0" id="l-bike-city"></label>
 <select id="bike-city"><option>TaipeiOpen</option><option>NewTaipeiOpen</option><option>TaoyuanOpen</option><option>Taipei</option><option>Taoyuan</option><option>Taichung</option><option>Tainan</option><option>Kaohsiung</option></select>
 <button class="primary" id="refresh"></button>
@@ -111,6 +113,7 @@ body.contrast header{background:#000}body.contrast button,body.contrast select,b
 <div id="subs-list"></div>
 <p><a href="/api/export/subscriptions.csv" id="subs-csv"></a></p>
 <p class="note" id="subs-note"></p>
+<h3 id="push-status-h"></h3><div id="push-status"></div>
 </div>
 </div>
 </section>
@@ -133,6 +136,7 @@ body.contrast header{background:#000}body.contrast button,body.contrast select,b
 <h2 id="keys-status-h"></h2>
 <div id="keys-status"></div>
 <p class="note" id="keys-note"></p>
+<h3 id="keys-health-h"></h3><div id="keys-health"></div>
 <p class="note"><a href="https://tdx.transportdata.tw/" target="_blank" rel="noopener">TDX</a> · <a href="https://opendata.cwa.gov.tw/" target="_blank" rel="noopener">CWA</a></p>
 </div>
 </div>
@@ -156,9 +160,9 @@ body.contrast header{background:#000}body.contrast button,body.contrast select,b
 
 <script>
 const I18N={
-zh:{title:"台灣開放資料跨套件儀表板",subtitle:"彙總本機水位警戒（8917）、停水停電（8920）、公車（8921）、公共自行車（8922）與 NCDR 警戒；地址一鍵查詢、Telegram 訂閱管理範例、TDX/CWA 金鑰本機管理。非官方發布，offline 不代表無事件。",
+zh:{title:"台灣開放資料跨套件儀表板",subtitle:"彙總本機水位警戒（8917）、停水停電（8920）、公車（8921）、公共自行車（8922）、地震（8898）、水質（8903）、道安（8914）、NCDR 警戒與 CWA 氣象（金鑰自填）；地址一鍵查詢、排程 Telegram 訂閱推播、TDX/CWA 金鑰本機管理與健康檢查。非官方發布，offline 不代表無事件。",
 tabs:{dash:"儀表板",addr:"地址一鍵查詢",subs:"訂閱推播中心",keys:"API 金鑰管理",history:"歷史趨勢",road:"來源與後續規劃"},
-lang:"English",busCity:"公車資料集",bikeCity:"自行車資料集",refresh:"重新整理",exportJson:"匯出 JSON",
+lang:"English",busCity:"公車資料集",bikeCity:"自行車資料集",weatherCounty:"氣象縣市",seismic:"地震 / 耐震設計",waterQuality:"水質 RPI/CTSI",roadSafety:"道路安全",weather:"CWA 氣象預報",zones:"鄉鎮市區震區",nearFault:"近斷層表",basin:"臺北盆地分區",calculators:"計算工具",liveFeed:"即時監測",datasets:"資料集",historical:"歷史資料集",notSetPill:"未設定",pushStatus:"排程推播狀態",keysHealth:"金鑰健康檢查（排程）",lastRun:"上次執行",neverRun:"尚未執行",pop:"降雨機率",wx:"天氣",minT:"最低溫",maxT:"最高溫",refresh:"重新整理",exportJson:"匯出 JSON",
 updated:"更新於",loading:"載入中…",offline:"離線",error:"錯誤",ok:"正常",openPkg:"開啟套件",latency:"延遲",
 water:"水位警戒",alerts:"NCDR 防災警戒",warnings:"警戒測站（注意以上）",outage:"停水 / 停電",bus:"公車",bike:"公共自行車",
 totalStations:"測站總數",fresh:"1 小時內新鮮",danger:"危險",warning:"警戒",watch:"注意",normal:"正常",unknown:"無法判讀",
@@ -170,21 +174,21 @@ addrPh:"輸入地址、地標或關鍵字，例如：桃園市政府、台北101
 addrNote:"停水停電為公告範圍文字比對，非門牌級判定；門牌定位受 OpenStreetMap 完整度限制，查無請用地標或站名。",
 matches:"公告比對筆數",nearBike:"鄰近自行車站",nearBus:"鄰近公車站牌",waterKw:"水位測站關鍵字",
 distance:"距離",rent:"可借",dock:"可還",level:"等級",value:"水位 m",
-subsH:"新增訂閱規則",subsSub:"統一 Telegram 訂閱管理範例：規則只存本機，本服務不儲存 token、不實際發送。",
+subsH:"新增訂閱規則",subsSub:"統一 Telegram 訂閱管理：規則只存本機；排程推播由 timer 喚醒比對並實際發送（白名單/去重/靜默時段 22:00-07:00），未設定 token 時未啟用。",
 topic:"主題",keyword:"關鍵字（站名/路名/地標）",county:"縣市",threshold:"門檻（選填，如可借車輛低於此數）",
 chat:"Telegram chat_id（選填，僅本機儲存、回傳遮罩）",add:"新增訂閱",preview:"預覽訊息",
 subsList:"我的訂閱",subsCsv:"匯出訂閱 CSV（遮罩）",del:"刪除",test:"預覽",enabled:"啟用",disabled:"停用",
-subsNote:"實際推播：以 telegram/ 範例設定環境變數 TELEGRAM_BOT_TOKEN 後執行；token 不入 repo。訂閱比對排程為後續規劃第 7 項。",
+subsNote:"實際推播：systemd timer 每 15 分鐘喚醒 push-subscriptions，token/白名單/靜默時段放在本機 telegram.env（600，不入 repo）；未設定 token 時誠實顯示未啟用、不假發送。指令查詢 Bot 見 telegram/。",
 keysH:"填寫 API 金鑰",keysSub:"TDX（公車/自行車 TDX 資料集）與 CWA（氣象）金鑰由使用者自填，只存本機設定目錄（600），不入 repo、不上傳。",
 cwaKey:"CWA API Key（中央氣象署）",save:"儲存至本機",check:"驗證金鑰",clear:"清除全部金鑰",
 keysStatus:"目前狀態（遮罩）",set:"已設定",notSet:"未設定",storage:"儲存位置",
 keysNote:"本 API 永不回傳金鑰明文。TDX 金鑰在查詢 TDX 資料集時經標頭轉交本機公車/自行車套件；CWA 金鑰僅在按驗證時送往 CWA 平台本身。請勿在共用電腦儲存金鑰。",
 history:"歷史趨勢",fontSize:"字級",contrast:"高對比",skip:"跳到主要內容",offlineCached:"離線模式：顯示最後快取彙總，時間：",exportCsv:"匯出 CSV",exportReport:"列印報告 / PDF",
 bookmarkAdd:"收藏此地址",addrExport:"匯出查詢 JSON",bookmarks:"常用地址",historyH:"歷史趨勢",historySub:"儀表板彙總快照自動累積於本機（上限 500 筆）；離線指標為空，不補造。",metric:"指標",historyCsv:"匯出歷史 CSV",snapshots:"快照筆數",
-roadH:"資料來源與後續規劃（第 1–5 項已於 v1.1.0 完成）",foot:"創作者：HHHuang · MIT 授權 · 無 header logo · 本機服務 127.0.0.1:8925。程式/AI 輸出須經專業判斷，不得作為行政處分之唯一依據；緊急狀況撥打 119。"},
-en:{title:"Taiwan Open-Data Cross-Package Dashboard",subtitle:"Aggregates the local water-level (8917), utility-outage (8920), bus (8921) and public-bike (8922) packages plus NCDR alerts; one-click address lookup, a Telegram subscription centre example, and local TDX/CWA key management. Unofficial; offline does not mean no events.",
+roadH:"資料來源與後續規劃（第 1–8 項已完成，v1.2.0）",foot:"創作者：HHHuang · MIT 授權 · 無 header logo · 本機服務 127.0.0.1:8925。程式/AI 輸出須經專業判斷，不得作為行政處分之唯一依據；緊急狀況撥打 119。"},
+en:{title:"Taiwan Open-Data Cross-Package Dashboard",subtitle:"Aggregates the local water-level (8917), utility-outage (8920), bus (8921), public-bike (8922), seismic (8898), water-quality (8903) and road-safety (8914) packages plus NCDR alerts and CWA weather (your own key); one-click address lookup, scheduled Telegram subscription push, and local TDX/CWA key management with health checks. Unofficial; offline does not mean no events.",
 tabs:{dash:"Dashboard",addr:"Address lookup",subs:"Subscriptions",keys:"API keys",history:"History",road:"Sources & roadmap"},
-lang:"Chinese (Traditional)",busCity:"Bus dataset",bikeCity:"Bike dataset",refresh:"Refresh",exportJson:"Export JSON",
+lang:"Chinese (Traditional)",busCity:"Bus dataset",bikeCity:"Bike dataset",weatherCounty:"Weather county",seismic:"Seismic design",waterQuality:"Water quality RPI/CTSI",roadSafety:"Road safety",weather:"CWA weather forecast",zones:"Township zones",nearFault:"Near-fault tables",basin:"Taipei basin zones",calculators:"Calculators",liveFeed:"Live feed",datasets:"Datasets",historical:"Historical datasets",notSetPill:"Not set",pushStatus:"Scheduled push status",keysHealth:"Key health (scheduled)",lastRun:"Last run",neverRun:"Not run yet",pop:"Rain probability",wx:"Weather",minT:"Min temp",maxT:"Max temp",refresh:"Refresh",exportJson:"Export JSON",
 updated:"Updated",loading:"Loading...",offline:"Offline",error:"Error",ok:"OK",openPkg:"Open package",latency:"Latency",
 water:"Water level",alerts:"NCDR disaster alerts",warnings:"Alert stations (watch and above)",outage:"Water / power outages",bus:"Bus",bike:"Public bikes",
 totalStations:"Stations",fresh:"Fresh within 1h",danger:"Danger",warning:"Warning",watch:"Watch",normal:"Normal",unknown:"Unknown",
@@ -196,27 +200,28 @@ addrPh:"Address, landmark or keyword, e.g. Taipei 101",addrGo:"Look up",
 addrNote:"Outage matching compares notice area text, not house numbers. Geocoding depends on OpenStreetMap coverage; try a landmark or station name if nothing is found.",
 matches:"Matching notices",nearBike:"Nearby bike stations",nearBus:"Nearby bus stops",waterKw:"Water-level stations by keyword",
 distance:"Distance",rent:"Bikes",dock:"Docks",level:"Level",value:"Level m",
-subsH:"Add a subscription rule",subsSub:"Unified Telegram subscription example: rules stay on this machine; this service stores no token and sends nothing.",
+subsH:"Add a subscription rule",subsSub:"Unified Telegram subscriptions: rules stay on this machine; a timer wakes matching and real delivery (whitelist, dedup, quiet hours 22:00-07:00), disabled until a token is set.",
 topic:"Topic",keyword:"Keyword (station / road / landmark)",county:"County",threshold:"Threshold (optional, e.g. bikes below this)",
 chat:"Telegram chat_id (optional, stored locally, returned masked)",add:"Add subscription",preview:"Preview message",
 subsList:"My subscriptions",subsCsv:"Export subscriptions CSV (masked)",del:"Delete",test:"Preview",enabled:"Enabled",disabled:"Disabled",
-subsNote:"For real push, run the telegram/ example with the TELEGRAM_BOT_TOKEN environment variable; the token never enters the repo. Scheduled matching is roadmap item 7.",
+subsNote:"Real push: a systemd timer wakes push-subscriptions every 15 minutes; token, whitelist and quiet hours live in the local telegram.env (mode 600, never in the repo). Without a token it honestly shows disabled and sends nothing. See telegram/ for the command bot.",
 keysH:"Enter API keys",keysSub:"TDX (bus/bike TDX datasets) and CWA (weather) keys are user-supplied and stored only in the local config directory (mode 600), never in the repo or uploaded.",
 cwaKey:"CWA API key (Central Weather Administration)",save:"Save locally",check:"Verify keys",clear:"Clear all keys",
 keysStatus:"Current status (masked)",set:"Set",notSet:"Not set",storage:"Storage",
 keysNote:"This API never returns key plaintext. The TDX key is forwarded by header to the local bus/bike packages for TDX datasets; the CWA key is sent only to the CWA platform itself when you verify. Do not store keys on a shared computer.",
 history:"History",fontSize:"Font size",contrast:"High contrast",skip:"Skip to main content",offlineCached:"Offline: showing last cached aggregate from ",exportCsv:"Export CSV",exportReport:"Print report / PDF",
 bookmarkAdd:"Save this address",addrExport:"Export lookup JSON",bookmarks:"Saved addresses",historyH:"History trends",historySub:"Dashboard snapshots accumulate locally (cap 500); offline metrics stay empty, never fabricated.",metric:"Metric",historyCsv:"Export history CSV",snapshots:"Snapshots",
-roadH:"Sources and roadmap (items 1-5 done in v1.1.0)",foot:"Creator: HHHuang · MIT License · No header logo · Local service 127.0.0.1:8925. Program/AI output needs professional judgment and must not be the sole basis for administrative action; call 119 in an emergency."}};
+roadH:"Sources and roadmap (items 1-8 done, v1.2.0)",foot:"Creator: HHHuang · MIT License · No header logo · Local service 127.0.0.1:8925. Program/AI output needs professional judgment and must not be the sole basis for administrative action; call 119 in an emergency."}};
 let lang=localStorage.getItem("dash-lang")||"zh";
 const $=id=>document.getElementById(id);
 const t=()=>I18N[lang];
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 // In English mode, omit upstream Chinese text honestly instead of leaking it.
 const up=(zh,en)=>lang==="zh"?(zh??en??""):(en&&!/[一-鿿]/.test(en)?en:"");
+const COUNTIES=[["臺北市","Taipei City"],["新北市","New Taipei City"],["桃園市","Taoyuan City"],["臺中市","Taichung City"],["臺南市","Tainan City"],["高雄市","Kaohsiung City"],["基隆市","Keelung City"],["新竹市","Hsinchu City"],["嘉義市","Chiayi City"],["新竹縣","Hsinchu County"],["苗栗縣","Miaoli County"],["彰化縣","Changhua County"],["南投縣","Nantou County"],["雲林縣","Yunlin County"],["嘉義縣","Chiayi County"],["屏東縣","Pingtung County"],["宜蘭縣","Yilan County"],["花蓮縣","Hualien County"],["臺東縣","Taitung County"],["澎湖縣","Penghu County"],["金門縣","Kinmen County"],["連江縣","Lienchiang County"]];
 const num=v=>(v===null||v===undefined)?"—":Number(v).toLocaleString();
 
-function pill(sec){const s=sec.status;const label=s==="ok"?t().ok:s==="offline"?t().offline:t().error;
+function pill(sec){const s=sec.status;const label=s==="ok"?t().ok:s==="offline"?t().offline:s==="not_set"?t().notSetPill:t().error;
 return `<span class="pill ${s}">${label}</span> <span class="sub">${sec.latency_ms!=null?t().latency+" "+sec.latency_ms+" ms":""} · <a href="${esc(sec.url)}" target="_blank" rel="noopener">${t().openPkg}</a></span>`}
 function secErr(sec){return sec.status==="ok"?"":`<p class="err">${esc(sec.error||sec.status)}</p>`}
 function kpi(label,val){return `<div class="kpi"><b>${esc(val)}</b><span>${esc(label)}</span></div>`}
@@ -249,19 +254,38 @@ return `<div class="card"><h2>${t().bike} · ${esc(city)}</h2>${pill(sec)}${secE
 <div class="kpis">${kpi(t().stations,num(pick(d,["stations","station_count","total_stations"])))}${kpi(t().activeStations,num(d.active_stations))}${kpi(t().rentBikes,num(pick(d,["rent_bikes","total_rent_bikes","available_rent_bikes"])))}${kpi(t().returnDocks,num(pick(d,["return_docks","total_return_docks","available_return_bikes"])))}</div>
 <p class="sub">${esc(Object.entries(d).filter(([,v])=>typeof v==="number").slice(0,10).map(([k,v])=>k+": "+v).join(" · "))}</p></div>`}
 
+function cardSeismic(sec){const d=sec.data||{};
+return `<div class="card"><h2>${t().seismic}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().zones,num(d.zones_count??d.count))}${kpi(t().nearFault,num(d.near_fault_count))}${kpi(t().basin,num(d.taipei_basin_count))}</div>
+<p class="sub">${esc(lang==="zh"?(d.note_zh||""):(d.note_en||""))}</p></div>`}
+function cardWaterQuality(sec){const d=sec.data||{};
+return `<div class="card"><h2>${t().waterQuality}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().calculators,esc((d.calculators||[]).join(" / ")||"—"))}${kpi(t().liveFeed,d.live_feed?"Yes":"No")}</div>
+<p class="sub">${esc(lang==="zh"?(d.note_zh||""):(d.note_en||""))}</p></div>`}
+function cardRoad(sec){const d=sec.data||{};
+const rows=(d.datasets||[]).map(x=>`<tr><td>${esc(x.key||"")}</td><td>${esc(lang==="zh"?(x.label_zh||""):(x.label_en||""))}</td></tr>`).join("");
+return `<div class="card"><h2>${t().roadSafety}</h2>${pill(sec)}${secErr(sec)}
+<div class="kpis">${kpi(t().datasets,num(d.datasets_count))}${kpi(t().historical,num(d.historical_count))}</div>
+${rows?`<table>${rows}</table>`:""}<p class="sub">${esc(lang==="zh"?(d.note_zh||""):(d.note_en||""))}</p></div>`}
+function cardWeather(sec){const d=sec.data||{};const e=d.elements||{};
+const countyLabel=lang==="zh"?(d.county_zh||""):(COUNTIES.find(c=>c[0]===d.county_zh)||[])[1]||"";
+return `<div class="card"><h2>${t().weather} · ${esc(countyLabel)}</h2>${pill(sec)}${sec.status==="not_set"?"":secErr(sec)}
+<div class="kpis">${kpi(t().wx,lang==="zh"?esc(e.Wx||"—"):esc(t().upstreamZh))}${kpi(t().pop,d.pop_percent!=null?d.pop_percent+" %":"—")}${kpi(t().minT,e.MinT!=null?e.MinT+" °C":"—")}${kpi(t().maxT,e.MaxT!=null?e.MaxT+" °C":"—")}</div>
+<p class="sub">${esc(lang==="zh"?(d.note_zh||""):(d.note_en||""))}${d.period&&d.period.start?" "+esc(d.period.start)+" ~ "+esc(d.period.end||""):""}</p></div>`}
+function renderDash(v){const s=v.sections;const bus=$("bus-city").value,bike=$("bike-city").value;
+$("dash-grid").innerHTML=cardWater(s.water_level)+cardAlerts(s.alerts,s.warnings)+cardWeather(s.weather||{status:"not_set",data:{}})+cardOutage(s.utility_outage)+cardBus(s.bus,bus)+cardBike(s.bike,bike)+cardSeismic(s.seismic||{status:"offline",data:{}})+cardWaterQuality(s.water_quality||{status:"offline",data:{}})+cardRoad(s.road_safety||{status:"offline",data:{}});
+$("dash-note").textContent=lang==="zh"?v.disclaimer_zh:v.disclaimer_en;}
 async function loadDash(){
 $("dash-grid").innerHTML=`<div class="card">${t().loading}</div>`;
 const bus=$("bus-city").value,bike=$("bike-city").value;
 try{
-const r=await fetch(`/api/dashboard?bus_city=${encodeURIComponent(bus)}&bike_city=${encodeURIComponent(bike)}`);
-const v=await r.json();const s=v.sections;
-$("dash-grid").innerHTML=cardWater(s.water_level)+cardAlerts(s.alerts,s.warnings)+cardOutage(s.utility_outage)+cardBus(s.bus,bus)+cardBike(s.bike,bike);
-$("dash-note").textContent=lang==="zh"?v.disclaimer_zh:v.disclaimer_en;
+const wc=$("weather-county").value;
+const r=await fetch(`/api/dashboard?bus_city=${encodeURIComponent(bus)}&bike_city=${encodeURIComponent(bike)}&weather_county=${encodeURIComponent(wc)}`);
+const v=await r.json();renderDash(v);
 $("updated").textContent=t().updated+" "+new Date(v.generated_at_epoch*1000).toLocaleTimeString();
 localStorage.setItem("dash-last",JSON.stringify(v));$("offline-banner").classList.add("hidden");
 }catch(e){const cached=localStorage.getItem("dash-last");
-if(cached){const v=JSON.parse(cached);const s=v.sections;const bus=$("bus-city").value,bike=$("bike-city").value;
-$("dash-grid").innerHTML=cardWater(s.water_level)+cardAlerts(s.alerts,s.warnings)+cardOutage(s.utility_outage)+cardBus(s.bus,bus)+cardBike(s.bike,bike);
+if(cached){const v=JSON.parse(cached);renderDash(v);
 $("offline-banner").textContent=t().offlineCached+new Date(v.generated_at_epoch*1000).toLocaleString();$("offline-banner").classList.remove("hidden");}
 else{$("dash-grid").innerHTML=`<div class="card"><p class="err">${esc(e.message)}</p></div>`}}
 }
@@ -295,7 +319,7 @@ $("subs-list").innerHTML=list.length?`<table>${list.map(s=>`<tr><td>${esc((topic
 <td><button data-test="${esc(s.id)}">${t().test}</button> <button data-del="${esc(s.id)}">${t().del}</button></td></tr>`).join("")}</table>`
 :`<p class="sub">${t().noData}</p>`;
 document.querySelectorAll("[data-del]").forEach(b=>b.onclick=async()=>{await fetch("/api/subscriptions/"+encodeURIComponent(b.dataset.del),{method:"DELETE"});loadSubs()});
-document.querySelectorAll("[data-test]").forEach(b=>b.onclick=()=>previewSub(b.dataset.test));
+document.querySelectorAll("[data-test]").forEach(b=>b.onclick=()=>previewSub(b.dataset.test));loadPushStatus();
 }
 async function previewSub(id){
 const body=id?{id}:{topic:$("sub-topic").value,keyword:$("sub-keyword").value,county:$("sub-county").value};
@@ -313,6 +337,19 @@ $("sub-msg").textContent=v.ok?"OK":(v.error||"error");
 if(v.ok)loadSubs();
 }
 
+async function loadPushStatus(){
+try{const r=await fetch("/api/push/status");const v=await r.json();const lr=v.last_report;
+$("push-status").innerHTML=`<table><tr><td>${t().lastRun}</td><td>${v.last_run_epoch?new Date(v.last_run_epoch*1000).toLocaleString():t().neverRun}</td></tr>
+<tr><td>quiet_hours</td><td>${esc(v.quiet_hours||"")}</td></tr>
+${lr?`<tr><td>enabled / matched / sent</td><td>${lr.enabled} / ${lr.matched} / ${lr.sent}${lr.reason?" · "+esc(lr.reason):""}</td></tr>`:""}</table>
+<p class="note">${esc(lang==="zh"?v.note_zh:v.note_en)}</p>`;}catch(e){}
+}
+async function loadKeysHealth(){
+try{const r=await fetch("/api/keys/health");const v=await r.json();const lc=v.last_check||{};
+$("keys-health").innerHTML=`<table><tr><td>${t().lastRun}</td><td>${lc.checked_at_epoch?new Date(lc.checked_at_epoch*1000).toLocaleString():t().neverRun}</td></tr>
+${lc.tdx?`<tr><td>TDX / CWA</td><td>${lc.tdx.set?(lc.tdx.ok?"OK":"ERROR"):t().notSet} / ${lc.cwa.set?(lc.cwa.ok?"OK":"ERROR"):t().notSet}</td></tr>`:""}</table>
+<p class="note">${esc(lang==="zh"?v.note_zh:v.note_en)}</p>`;}catch(e){}
+}
 async function loadKeys(){
 const r=await fetch("/api/keys");const v=await r.json();
 $("keys-status").innerHTML=`<table>
@@ -320,7 +357,7 @@ $("keys-status").innerHTML=`<table>
 <tr><td>TDX Client Secret</td><td>${v.tdx.client_secret_set?t().set:t().notSet}</td></tr>
 <tr><td>CWA API Key</td><td>${v.cwa.api_key_set?t().set+" "+esc(v.cwa.api_key_masked):t().notSet}</td></tr>
 <tr><td>${t().storage}</td><td><code>${esc(v.storage)}</code></td></tr></table>`;
-$("keys-note").textContent=(lang==="zh"?v.note_zh:v.note_en)+" "+t().keysNote;
+$("keys-note").textContent=(lang==="zh"?v.note_zh:v.note_en)+" "+t().keysNote;loadKeysHealth();
 }
 async function saveKeys(ev){ev.preventDefault();
 const body={tdx_client_id:$("k-tdx-id").value,tdx_client_secret:$("k-tdx-secret").value,cwa_api_key:$("k-cwa").value};
@@ -384,7 +421,11 @@ document.documentElement.lang=lang==="zh"?"zh-Hant":"en";document.title=t().titl
 $("t-title").textContent=t().title;$("t-subtitle").textContent=t().subtitle;
 document.querySelectorAll(".tab").forEach(b=>b.textContent=t().tabs[b.dataset.tab]);
 $("lang-btn").textContent=t().lang;
-$("l-bus-city").textContent=t().busCity;$("l-bike-city").textContent=t().bikeCity;
+$("l-bus-city").textContent=t().busCity;$("l-bike-city").textContent=t().bikeCity;$("l-weather-county").textContent=t().weatherCounty;
+$("push-status-h").textContent=t().pushStatus;$("keys-health-h").textContent=t().keysHealth;
+const wcPrev=$("weather-county").value||"桃園市";
+$("weather-county").innerHTML=COUNTIES.map(c=>`<option value="${esc(c[0])}">${esc(lang==="zh"?c[0]:c[1])}</option>`).join("");
+$("weather-county").value=COUNTIES.some(c=>c[0]===wcPrev)?wcPrev:"桃園市";
 $("refresh").textContent=t().refresh;$("export-json").textContent=t().exportJson;
 $("addr-h").textContent=t().addrH;$("addr-sub").textContent=t().addrSub;
 $("addr-q").placeholder=t().addrPh;$("addr-go").textContent=t().addrGo;$("addr-note").textContent=t().addrNote;
@@ -409,7 +450,7 @@ document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected",x===
 ["dash","addr","subs","keys","history","road"].forEach(id=>$("tab-"+id).classList.toggle("hidden",id!==b.dataset.tab));
 });
 $("lang-btn").onclick=()=>{lang=lang==="zh"?"en":"zh";localStorage.setItem("dash-lang",lang);applyLang()};
-$("refresh").onclick=loadDash;$("bus-city").onchange=loadDash;$("bike-city").onchange=loadDash;
+$("refresh").onclick=loadDash;$("bus-city").onchange=loadDash;$("bike-city").onchange=loadDash;$("weather-county").onchange=loadDash;
 $("addr-form").onsubmit=loadAddress;$("sub-form").onsubmit=addSub;
 $("sub-preview").onclick=()=>previewSub(null);
 $("keys-form").onsubmit=saveKeys;$("keys-check").onclick=checkKeys;$("keys-clear").onclick=clearKeys;

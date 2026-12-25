@@ -16,5 +16,8 @@ curl -s "$BASE/api/subscriptions"; echo
 echo "== subscription preview (sends nothing) =="
 curl -s -X POST "$BASE/api/subscriptions/test" -H 'Content-Type: application/json' \
   -d '{"topic":"alert","keyword":"桃園"}'; echo
+echo "== push status / key health (scheduled, run-and-exit) =="
+curl -s "$BASE/api/push/status"; echo
+curl -s "$BASE/api/keys/health"; echo
 echo "== keys status (masked only) =="
 curl -s "$BASE/api/keys"; echo

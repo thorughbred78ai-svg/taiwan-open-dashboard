@@ -1,8 +1,8 @@
 [package]
 name = "taiwan-open-dashboard"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
-description = "台灣開放資料跨套件儀表板 / Taiwan open-data cross-package dashboard: aggregates local water-level, utility-outage, bus and bike services plus alerts, one-click address lookup, Telegram subscription centre example and local API-key management (TDX/CWA, stored locally only)"
+description = "台灣開放資料跨套件儀表板 / Taiwan open-data cross-package dashboard: aggregates local water-level, utility-outage, bus, bike, seismic, water-quality and road-safety services plus NCDR alerts and a CWA weather layer, one-click address lookup, scheduled Telegram subscription push and key health checks (timer-woken, run-and-exit), local API-key management (TDX/CWA, stored locally only)"
 license = "MIT"
 
 [features]

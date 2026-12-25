@@ -1,0 +1,12 @@
+[Unit]
+Description=Taiwan Open Dashboard scheduled Telegram subscription push (run-and-exit)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=MIMALLOC_ARENA_EAGER_COMMIT=0 MIMALLOC_PURGE_DELAY=0
+# Token/whitelist/quiet hours: local file mode 600, never in the repo.
+# Copy systemd/telegram.env.example to ~/.config/taiwan-open-dashboard/telegram.env
+EnvironmentFile=-%h/.config/taiwan-open-dashboard/telegram.env
+ExecStart=/home/thoroughbred78/projects/taiwan-open-dashboard/target/release/taiwan-open-dashboard push-subscriptions
+WorkingDirectory=/home/thoroughbred78/projects/taiwan-open-dashboard

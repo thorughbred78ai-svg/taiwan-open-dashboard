@@ -1,0 +1,11 @@
+[Unit]
+Description=Wake subscription push every 15 minutes (zero resident process)
+
+[Timer]
+OnCalendar=*:0/15
+Persistent=false
+RandomizedDelaySec=60
+Unit=taiwan-open-dashboard-push.service
+
+[Install]
+WantedBy=timers.target

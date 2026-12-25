@@ -1,0 +1,10 @@
+[Unit]
+Description=Taiwan Open Dashboard scheduled TDX/CWA key health check (run-and-exit)
+After=network-online.target
+
+[Service]
+Type=oneshot
+Environment=MIMALLOC_ARENA_EAGER_COMMIT=0 MIMALLOC_PURGE_DELAY=0
+EnvironmentFile=-%h/.config/taiwan-open-dashboard/telegram.env
+ExecStart=/home/thoroughbred78/projects/taiwan-open-dashboard/target/release/taiwan-open-dashboard check-keys
+WorkingDirectory=/home/thoroughbred78/projects/taiwan-open-dashboard

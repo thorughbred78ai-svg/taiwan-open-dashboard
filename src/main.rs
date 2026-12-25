@@ -6,13 +6,23 @@
 //   - taiwan-utility-outage     http://127.0.0.1:8920  停水/停電
 //   - taiwan-bus-info           http://127.0.0.1:8921  公車
 //   - taiwan-bike-info          http://127.0.0.1:8922  公共自行車
+//   - taiwan-seismic-design     http://127.0.0.1:8898  耐震設計/校舍評估（計算工具）
+//   - taiwan-water-quality      http://127.0.0.1:8903  水質 RPI/CTSI（計算工具，無即時監測）
+//   - taiwan-road-safety        http://127.0.0.1:8914  道路安全/事故資料集目錄
+// CWA 氣象圖層：使用者自填 CWA 金鑰（本機 keys.json 或 CWA_API_KEY 環境變數）
+// 才呼叫 CWA F-C0032-001；無金鑰誠實顯示 not_set，不假造天氣。
+// 排程子命令（跑完即退、零常駐，由 systemd timer 喚醒）：
+//   check-keys          檢查 TDX/CWA 金鑰，異常才 Telegram 通知（去重）
+//   push-subscriptions  比對訂閱規則並 Telegram 實際發送（白名單/去重/靜默時段）
+// Telegram token 只經環境變數 TELEGRAM_BOT_TOKEN 注入，不入 repo、不寫入狀態檔。
 // 任一套件未啟動/逾時/回錯誤時，該區塊誠實標示 offline/error 與原因，
 // 不假造數字、不把離線講成「無事件」。各套件位址可用環境變數覆寫
 // （WATER_LEVEL_URL / UTILITY_OUTAGE_URL / BUS_INFO_URL / BIKE_INFO_URL）。
 //
-// 訂閱推播中心：訂閱規則只存本機設定目錄（subscriptions.json），
-// 本服務不儲存 Telegram token、不實際發送；/api/subscriptions/test 只產生
-// 預覽訊息，實際發送由 telegram/ 範例以環境變數 token 執行。
+// 訂閱推播中心：訂閱規則只存本機設定目錄（subscriptions.json）；
+// 網頁服務本身不儲存 Telegram token，/api/subscriptions/test 只產生預覽；
+// 實際發送由同一 binary 的 push-subscriptions 子命令以環境變數 token 執行
+// （systemd timer 喚醒、跑完即退），未設定 token 時誠實回報未啟用。
 // API 金鑰管理：TDX Client Id/Secret 與 CWA API Key 由使用者自填，
 // 只存本機設定目錄 keys.json（目錄 700、檔案 600），不入 repo、不上傳、
 // API 只回遮罩狀態；呼叫公車/自行車 TDX 資料集時經標頭轉交該本機套件，
@@ -42,7 +52,7 @@ const INDEX: &str = include_str!("index.html");
 const MANIFEST: &str = r##"{"name":"Taiwan Open Dashboard","short_name":"TW Dashboard","lang":"zh-Hant","start_url":"/","scope":"/","display":"standalone","background_color":"#0d2f3f","theme_color":"#0d2f3f","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}"##;
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="18" fill="#0d2f3f"/><path d="M20 62c10-14 20 6 30-8s20 6 30-8v34H20z" fill="#2aa198"/><circle cx="72" cy="28" r="10" fill="#f4c542"/></svg>"##;
 const SERVICE_WORKER: &str = r#"
-const CACHE='taiwan-open-dashboard-v1.1.0';
+const CACHE='taiwan-open-dashboard-v1.2.0';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/manifest.webmanifest','/icon.svg'])).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(ks=>Promise.all(ks.filter(k=>k!==CACHE).map(k=>caches.delete(k)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
@@ -70,13 +80,17 @@ struct Service {
     port: u16,
     role_zh: &'static str,
     role_en: &'static str,
+    health_path: &'static str,
 }
 
 const SERVICES: &[Service] = &[
-    Service { id: "water_level", name_zh: "台灣水位警戒平台", name_en: "Taiwan Water-Level Alert", repo: "taiwan-water-level-alert", default_url: "http://127.0.0.1:8917", env_var: "WATER_LEVEL_URL", port: 8917, role_zh: "水位測站、警戒等級、NCDR 防災警戒", role_en: "Water-level stations, alert levels, NCDR alerts" },
-    Service { id: "utility_outage", name_zh: "台灣停水停電查詢平台", name_en: "Taiwan Utility Outage", repo: "taiwan-utility-outage", default_url: "http://127.0.0.1:8920", env_var: "UTILITY_OUTAGE_URL", port: 8920, role_zh: "停水/降壓與計畫性停電公告、地址比對", role_en: "Water/power outage notices, address matching" },
-    Service { id: "bus", name_zh: "台灣公車資訊平台", name_en: "Taiwan Bus Info", repo: "taiwan-bus-info", default_url: "http://127.0.0.1:8921", env_var: "BUS_INFO_URL", port: 8921, role_zh: "公車路線/站牌/即時 ETA、地址定位", role_en: "Bus routes, stops, realtime ETA, geocoding" },
-    Service { id: "bike", name_zh: "台灣公共自行車使用平台", name_en: "Taiwan Public Bike Info", repo: "taiwan-bike-info", default_url: "http://127.0.0.1:8922", env_var: "BIKE_INFO_URL", port: 8922, role_zh: "公共自行車站點、可借/可還、地址查鄰近站", role_en: "Public bike stations, bikes/docks, nearby by address" },
+    Service { id: "water_level", name_zh: "台灣水位警戒平台", name_en: "Taiwan Water-Level Alert", repo: "taiwan-water-level-alert", default_url: "http://127.0.0.1:8917", env_var: "WATER_LEVEL_URL", port: 8917, role_zh: "水位測站、警戒等級、NCDR 防災警戒", role_en: "Water-level stations, alert levels, NCDR alerts", health_path: "/api/health" },
+    Service { id: "utility_outage", name_zh: "台灣停水停電查詢平台", name_en: "Taiwan Utility Outage", repo: "taiwan-utility-outage", default_url: "http://127.0.0.1:8920", env_var: "UTILITY_OUTAGE_URL", port: 8920, role_zh: "停水/降壓與計畫性停電公告、地址比對", role_en: "Water/power outage notices, address matching", health_path: "/api/health" },
+    Service { id: "bus", name_zh: "台灣公車資訊平台", name_en: "Taiwan Bus Info", repo: "taiwan-bus-info", default_url: "http://127.0.0.1:8921", env_var: "BUS_INFO_URL", port: 8921, role_zh: "公車路線/站牌/即時 ETA、地址定位", role_en: "Bus routes, stops, realtime ETA, geocoding", health_path: "/api/health" },
+    Service { id: "bike", name_zh: "台灣公共自行車使用平台", name_en: "Taiwan Public Bike Info", repo: "taiwan-bike-info", default_url: "http://127.0.0.1:8922", env_var: "BIKE_INFO_URL", port: 8922, role_zh: "公共自行車站點、可借/可還、地址查鄰近站", role_en: "Public bike stations, bikes/docks, nearby by address", health_path: "/api/health" },
+    Service { id: "seismic", name_zh: "台灣耐震設計與校舍評估平台", name_en: "Taiwan Seismic Design & School Evaluation", repo: "taiwan-seismic-design", default_url: "http://127.0.0.1:8898", env_var: "SEISMIC_URL", port: 8898, role_zh: "327 鄉鎮市區震區係數、近斷層表、耐震/校舍計算（初步參考）", role_en: "Seismic zone coefficients for 327 townships, near-fault tables, design/school calculators (preliminary)", health_path: "/api/health" },
+    Service { id: "water_quality", name_zh: "台灣水質指標 RPI/CTSI 計算", name_en: "Taiwan Water Quality RPI/CTSI Calculator", repo: "taiwan-water-quality", default_url: "http://127.0.0.1:8903", env_var: "WATER_QUALITY_URL", port: 8903, role_zh: "河川 RPI、水庫 CTSI、水體分類計算（無即時監測資料）", role_en: "River RPI, reservoir CTSI and water-class calculators (no live monitoring feed)", health_path: "/health" },
+    Service { id: "road_safety", name_zh: "台灣道安開放平台", name_en: "Taiwan Road Safety Open Platform", repo: "taiwan-road-safety", default_url: "http://127.0.0.1:8914", env_var: "ROAD_SAFETY_URL", port: 8914, role_zh: "警政署 A1/A2 事故資料集、熱點與主題分析", role_en: "NPA A1/A2 crash datasets, hotspots and topic analysis", health_path: "/api/health" },
 ];
 
 fn service(id: &str) -> &'static Service {
@@ -275,7 +289,10 @@ fn extract_metrics(sections: &Value) -> Value {
         "bus_routes": num_at(sections, &["bus","data","routes"]),
         "bike_stations": num_at(sections, &["bike","data","stations"]),
         "bike_rent": num_at(sections, &["bike","data","rent_bikes"]),
-        "bike_docks": num_at(sections, &["bike","data","return_docks"])
+        "bike_docks": num_at(sections, &["bike","data","return_docks"]),
+        "seismic_zones": num_at(sections, &["seismic","data","zones_count"]),
+        "road_datasets": num_at(sections, &["road_safety","data","datasets_count"]),
+        "weather_pop": num_at(sections, &["weather","data","pop_percent"])
     })
 }
 const COUNTIES: &[(&str,&str)] = &[
@@ -449,24 +466,119 @@ fn trim_summary(v: &Value) -> Value {
     Value::Object(out)
 }
 
+
+fn trim_seismic(v: &Value) -> Value {
+    json!({"count": v.get("count"),
+        "zones_count": v.get("zones").and_then(|z| z.as_array()).map(|a| a.len()),
+        "near_fault_count": v.get("near_fault").and_then(|z| z.as_array()).map(|a| a.len()),
+        "taipei_basin_count": v.get("taipei_basin").and_then(|z| z.as_array()).map(|a| a.len()),
+        "note_zh": v.get("note").and_then(|n| n.as_str()).map(|n| truncate(n, 200)),
+        "source_zh": v.get("source").and_then(|n| n.as_str()).map(|n| truncate(n, 200)),
+        "note_en": "Seismic zone / near-fault reference tables and calculators; preliminary reference only, not a substitute for licensed-engineer design."})
+}
+fn trim_water_quality(v: &Value) -> Value {
+    json!({"ok": v.get("ok"), "service": v.get("service"),
+        "calculators": ["RPI", "CTSI", "classify", "batch"], "live_feed": false,
+        "note_zh": "計算工具：輸入監測值才計算 RPI/CTSI/水體分類；本套件不連即時監測資料，儀表板不假造水質數字。",
+        "note_en": "Calculator only: RPI/CTSI/classification are computed from values you enter; this package has no live monitoring feed and no water-quality numbers are fabricated here."})
+}
+fn trim_road(v: &Value) -> Value {
+    let datasets = v.get("datasets").cloned().unwrap_or(json!([]));
+    let slim: Vec<Value> = datasets.as_array().map(|a| a.iter().take(8).map(|d| json!({
+        "key": d.get("key"), "label_zh": d.get("label_zh"), "label_en": d.get("label_en"),
+        "key_required": d.get("key_required")})).collect()).unwrap_or_default();
+    json!({"datasets_count": datasets.as_array().map(|a| a.len()),
+        "historical_count": v.get("historical").and_then(|h| h.as_array()).map(|a| a.len()),
+        "datasets": slim, "license_en": v.get("license_en"),
+        "note_zh": "事故地圖/熱點/主題分析請開啟道安套件；儀表板僅彙總資料集目錄，不重算事故統計。",
+        "note_en": "Open the road-safety package for the crash map, hotspots and topic analysis; the dashboard only aggregates its dataset catalogue."})
+}
+
+/// Trim one CWA F-C0032-001 (36-hour county forecast) response.
+fn trim_weather(v: &Value, county: &str) -> Value {
+    let loc = v.pointer("/records/location/0");
+    let mut elements = serde_json::Map::new();
+    let mut pop: Value = Value::Null;
+    let mut period = json!(null);
+    if let Some(els) = loc.and_then(|l| l.get("weatherElement")).and_then(|e| e.as_array()) {
+        for el in els {
+            let name = el.get("elementName").and_then(|n| n.as_str()).unwrap_or("");
+            if let Some(t0) = el.get("time").and_then(|t| t.as_array()).and_then(|a| a.first()) {
+                let param = t0.pointer("/parameter/parameterName").cloned().unwrap_or(Value::Null);
+                if name == "PoP" { pop = param.as_str().and_then(|s| s.parse::<f64>().ok()).map(|n| json!(n)).unwrap_or(Value::Null); }
+                if period.is_null() { period = json!({"start": t0.get("startTime"), "end": t0.get("endTime")}); }
+                elements.insert(name.to_string(), param);
+            }
+        }
+    }
+    json!({"county_zh": county, "location": loc.and_then(|l| l.get("locationName")),
+        "dataset": "F-C0032-001", "period": period, "elements": Value::Object(elements),
+        "pop_percent": pop,
+        "note_zh": "中央氣象署 F-C0032-001 一般天氣預報（36 小時），以使用者自填金鑰查詢；官方預報為準。",
+        "note_en": "CWA F-C0032-001 36-hour county forecast, queried with your own key; official forecasts prevail. Chinese weather text is omitted in the English UI."})
+}
+
+fn cwa_key(app: &App) -> String {
+    let stored = app.keys.lock().unwrap().cwa_api_key.clone();
+    if !stored.is_empty() { return stored; }
+    std::env::var("CWA_API_KEY").unwrap_or_default().trim().to_string()
+}
+
+/// CWA weather section: honest not_set without a user-supplied key.
+async fn weather_section(app: &App, county: &str) -> Value {
+    let key = cwa_key(app);
+    if key.is_empty() {
+        return json!({"service": "cwa_weather", "status": "not_set", "http_status": Value::Null,
+            "latency_ms": Value::Null, "url": "https://opendata.cwa.gov.tw/",
+            "error": "CWA API key not set (user-supplied, stored locally only)",
+            "data": {"county_zh": county, "dataset": "F-C0032-001",
+                "note_zh": "尚未填 CWA API Key，氣象圖層未啟用；請至「API 金鑰管理」自填（只存本機、不入 repo）。不假造天氣。",
+                "note_en": "No CWA API key saved yet, so the weather layer is not enabled. Add your own key under API keys (stored locally only, never in the repo). No weather is fabricated."}});
+    }
+    let url = format!("https://opendata.cwa.gov.tw/api/v1/rest/datastore/F-C0032-001?locationName={}",
+        percent_encode(county));
+    match curl_json(&url, 12, &[("Authorization".to_string(), key)], None).await {
+        Ok(r) if r.status < 400 && r.pointer_has_location() => json!({
+            "service": "cwa_weather", "status": "ok", "http_status": r.status,
+            "latency_ms": r.latency_ms, "url": "https://opendata.cwa.gov.tw/",
+            "data": trim_weather(&r.body, county)}),
+        Ok(r) => json!({"service": "cwa_weather", "status": "error", "http_status": r.status,
+            "latency_ms": r.latency_ms, "url": "https://opendata.cwa.gov.tw/",
+            "error": format!("CWA returned HTTP {} or no location data for the selected county", r.status),
+            "data": Value::Null}),
+        Err(e) => json!({"service": "cwa_weather", "status": "offline", "http_status": Value::Null,
+            "latency_ms": Value::Null, "url": "https://opendata.cwa.gov.tw/",
+            "error": e, "data": Value::Null}),
+    }
+}
+
+impl FetchOk {
+    fn pointer_has_location(&self) -> bool {
+        self.body.pointer("/records/location/0/locationName").is_some()
+    }
+}
+
 // ---------- handlers ----------
 async fn health() -> Json<Value> {
     Json(json!({"ok": true, "service": "taiwan-open-dashboard", "version": VERSION, "port": 8925}))
 }
 
 async fn services_api() -> Json<Value> {
-    let (a, b, c, d) = tokio::join!(
-        section(service("water_level"), "/api/health".to_string(), vec![], trim_summary),
-        section(service("utility_outage"), "/api/health".to_string(), vec![], trim_summary),
-        section(service("bus"), "/api/health".to_string(), vec![], trim_summary),
-        section(service("bike"), "/api/health".to_string(), vec![], trim_summary));
-    let healths = [a, b, c, d];
+    let (a, b, c, d, e, f, g) = tokio::join!(
+        section(service("water_level"), service("water_level").health_path.to_string(), vec![], trim_summary),
+        section(service("utility_outage"), service("utility_outage").health_path.to_string(), vec![], trim_summary),
+        section(service("bus"), service("bus").health_path.to_string(), vec![], trim_summary),
+        section(service("bike"), service("bike").health_path.to_string(), vec![], trim_summary),
+        section(service("seismic"), service("seismic").health_path.to_string(), vec![], trim_summary),
+        section(service("water_quality"), service("water_quality").health_path.to_string(), vec![], trim_summary),
+        section(service("road_safety"), service("road_safety").health_path.to_string(), vec![], trim_summary));
+    let healths = [a, b, c, d, e, f, g];
     let list: Vec<Value> = SERVICES.iter().zip(healths.iter()).map(|(s, h)| json!({
         "id": s.id, "name_zh": s.name_zh, "name_en": s.name_en, "repo": s.repo,
         "url": format!("{}/", base_url(s)), "port": s.port, "env_var": s.env_var,
         "role_zh": s.role_zh, "role_en": s.role_en,
         "status": h.get("status"), "latency_ms": h.get("latency_ms"),
-        "error": h.get("error"), "health": h.get("data")})).collect();
+        "error": h.get("error"), "health_path": s.health_path, "health": h.get("data")})).collect();
     let online = list.iter().filter(|x| x["status"] == "ok").count();
     Json(json!({"services": list, "online": online, "total": SERVICES.len(),
         "note_zh": "offline 表示該本機套件未啟動或無法連線，不代表該主題無事件；請先啟動對應套件（systemd socket 或 cargo run）。",
@@ -477,6 +589,7 @@ async fn services_api() -> Json<Value> {
 struct DashQuery {
     bus_city: Option<String>,
     bike_city: Option<String>,
+    weather_county: Option<String>,
 }
 
 async fn dashboard_api(State(app): State<App>, Query(q): Query<DashQuery>) -> Json<Value> {
@@ -484,16 +597,24 @@ async fn dashboard_api(State(app): State<App>, Query(q): Query<DashQuery>) -> Js
     let bike_city = q.bike_city.clone().unwrap_or_else(|| "TaipeiOpen".into());
     let bus_h = if is_tdx_dataset(&bus_city) { tdx_headers(&app) } else { vec![] };
     let bike_h = if is_tdx_dataset(&bike_city) { tdx_headers(&app) } else { vec![] };
-    let (water, alerts, warnings, outage, bus, bike) = tokio::join!(
+    let weather_county = q.weather_county.clone().filter(|c| COUNTIES.iter().any(|x| x.0 == c))
+        .unwrap_or_else(|| "桃園市".to_string());
+    let (water, alerts, warnings, outage, bus, bike, seismic, water_quality, road_safety, weather) = tokio::join!(
         section(service("water_level"), "/api/dashboard".to_string(), vec![], trim_water),
         section(service("water_level"), "/api/ncdr?limit=10".to_string(), vec![], trim_alerts),
         section(service("water_level"), "/api/warning-stations?limit=8".to_string(), vec![], trim_warnings),
         section(service("utility_outage"), "/api/dashboard".to_string(), vec![], trim_outage),
         section(service("bus"), format!("/api/summary?city={}", percent_encode(&bus_city)), bus_h, trim_summary),
         section(service("bike"), format!("/api/summary?city={}", percent_encode(&bike_city)), bike_h, trim_summary),
+        section(service("seismic"), "/api/zones".to_string(), vec![], trim_seismic),
+        section(service("water_quality"), service("water_quality").health_path.to_string(), vec![], trim_water_quality),
+        section(service("road_safety"), "/api/sources".to_string(), vec![], trim_road),
+        weather_section(&app, &weather_county),
     );
     let sections = json!({"water_level": water, "alerts": alerts, "warnings": warnings,
-                     "utility_outage": outage, "bus": bus, "bike": bike});
+                     "utility_outage": outage, "bus": bus, "bike": bike,
+                     "seismic": seismic, "water_quality": water_quality,
+                     "road_safety": road_safety, "weather": weather});
     {
         let mut hist = app.history.lock().unwrap();
         let now = now_epoch();
@@ -506,7 +627,7 @@ async fn dashboard_api(State(app): State<App>, Query(q): Query<DashQuery>) -> Js
         }
     }
     Json(json!({
-        "generated_at_epoch": now_epoch(), "bus_city": bus_city, "bike_city": bike_city,
+        "generated_at_epoch": now_epoch(), "bus_city": bus_city, "bike_city": bike_city, "weather_county": weather_county,
         "sections": sections,
         "disclaimer_zh": "彙總自本機姊妹套件，非官方發布；offline/error 區塊不代表無事件。防災與停水停電以主管機關/事業單位公告為準，緊急狀況撥打 119。",
         "disclaimer_en": "Aggregated from local sister packages; unofficial. An offline/error section does not mean no events. Official announcements prevail; call 119 in an emergency."
@@ -632,8 +753,8 @@ async fn subs_list(State(app): State<App>) -> Json<Value> {
     Json(json!({"subscriptions": subs.iter().map(sub_public).collect::<Vec<_>>(),
         "topics": TOPICS.iter().map(|t| json!({"id": t.0, "name_zh": t.1, "name_en": t.2})).collect::<Vec<_>>(),
         "storage": config_dir().join("subscriptions.json").to_string_lossy(),
-        "note_zh": "訂閱規則只存本機；本服務不儲存 Telegram token、不實際發送。實際推播由 telegram/ 範例以環境變數 token 執行，chat_id 僅回遮罩。",
-        "note_en": "Rules are stored locally only; this service stores no Telegram token and sends nothing. Actual push is done by the telegram/ example with an env-var token; chat_id is returned masked."}))
+        "note_zh": "訂閱規則只存本機；網頁服務不儲存 Telegram token。實際推播由 push-subscriptions 子命令（systemd timer 喚醒、環境變數 token、白名單/去重/靜默時段）執行，未設定 token 時未啟用；chat_id 僅回遮罩。",
+        "note_en": "Rules are stored locally only; the web service stores no Telegram token. Real push runs as the push-subscriptions subcommand (systemd timer, env-var token, whitelist/dedup/quiet hours) and stays disabled until a token is set; chat_id is returned masked."}))
 }
 
 #[derive(Deserialize)]
@@ -696,8 +817,8 @@ fn preview_message(topic: &str, keyword: &str, county: &str) -> (String, String)
     let (zh_name, en_name) = TOPICS.iter().find(|t| t.0 == topic)
         .map(|t| (t.1, t.2)).unwrap_or(("訂閱通知", "Subscription notice"));
     let target = [county, keyword].iter().filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" / ");
-    (format!("【台灣開放資料儀表板】{zh_name}\n對象：{target}\n（預覽訊息，未實際發送；實際推播請以 telegram/ 範例設定 TELEGRAM_BOT_TOKEN 後執行。非官方發布，官方公告為準。）"),
-     format!("[Taiwan Open Dashboard] {en_name}\nTarget: {target}\n(Preview only, nothing was sent; run the telegram/ example with TELEGRAM_BOT_TOKEN for real push. Unofficial; official announcements prevail.)"))
+    (format!("【台灣開放資料儀表板】{zh_name}\n對象：{target}\n（預覽訊息，未實際發送；實際推播由排程 push-subscriptions 以環境變數 TELEGRAM_BOT_TOKEN 執行。非官方發布，官方公告為準。）"),
+     format!("[Taiwan Open Dashboard] {en_name}\nTarget: {target}\n(Preview only, nothing was sent; scheduled push-subscriptions sends for real once TELEGRAM_BOT_TOKEN is set. Unofficial; official announcements prevail.)"))
 }
 
 async fn subs_test(State(app): State<App>, body: Option<Json<SubTestBody>>) -> Json<Value> {
@@ -714,8 +835,8 @@ async fn subs_test(State(app): State<App>, body: Option<Json<SubTestBody>>) -> J
     };
     let (zh, en) = preview_message(&topic, &keyword, &county);
     Json(json!({"ok": true, "sent": false, "preview_zh": zh, "preview_en": en,
-        "note_zh": "本服務不儲存 token、不實際發送；此為預覽。統一訂閱管理範例見 telegram/README.md。",
-        "note_en": "This service stores no token and sends nothing; this is a preview. See telegram/README.md for the unified subscription example."}))
+        "note_zh": "此為預覽，未實際發送。排程推播狀態見 /api/push/status，設定見 telegram/README.md。",
+        "note_en": "Preview only, nothing was sent. See /api/push/status and telegram/README.md for scheduled push setup."}))
 }
 
 async fn subs_export_csv(State(app): State<App>) -> Response {
@@ -864,7 +985,7 @@ struct ReportQuery { bus_city: Option<String>, bike_city: Option<String>, lang: 
 fn html_esc(s: &str) -> String { s.replace('&',"&amp;").replace('<',"&lt;").replace('>',"&gt;") }
 async fn report_html(State(app): State<App>, Query(q): Query<ReportQuery>) -> Response {
     let en = q.lang.as_deref() == Some("en");
-    let v = dashboard_api(State(app), Query(DashQuery{bus_city:q.bus_city,bike_city:q.bike_city})).await.0;
+    let v = dashboard_api(State(app), Query(DashQuery{bus_city:q.bus_city,bike_city:q.bike_city,weather_county:None})).await.0;
     let m = extract_metrics(&v["sections"]);
     let mut rows = String::new();
     if let Some(obj) = m.as_object() {
@@ -930,19 +1051,19 @@ async fn bookmarks_delete(State(app): State<App>, Path(id): Path<String>) -> Res
 async fn sources_api() -> Json<Value> {
     Json(json!({
         "services": SERVICES.iter().map(|s| json!({"id": s.id, "name_zh": s.name_zh, "name_en": s.name_en,
-            "repo": s.repo, "url": format!("{}/", base_url(s)), "port": s.port,
+            "repo": s.repo, "url": format!("{}/", base_url(s)), "port": s.port, "env_var": s.env_var, "health_path": s.health_path,
             "role_zh": s.role_zh, "role_en": s.role_en})).collect::<Vec<_>>(),
-        "verified_zh": "2026-12-25 實測：四套件 health 皆 ok；水位 dashboard 回縣市警戒統計、NCDR 警戒有即時資料、停水停電 dashboard 回 21 縣市公告統計、自行車臺北免金鑰 summary 正常、公車 TDX 訪客模式回 429（配額用盡，如實顯示 error）。",
-        "verified_en": "Verified 2026-12-25: all four package health checks ok; water-level dashboard returned county alert counts, NCDR alerts were live, outage dashboard covered 21 counties, Taipei keyless bike summary worked, and bus TDX guest mode returned 429 (quota exhausted, shown honestly as error).",
+        "verified_zh": "2026-12-25 實測：七套件 health 皆 ok（水位/停水停電/公車/自行車/地震 8898/水質 8903 以 /health/道安 8914）；地震 zones 回 327 鄉鎮市區、道安 sources 回資料集目錄；水質為計算工具無即時監測；CWA 無金鑰時氣象圖層誠實顯示 not_set。",
+        "verified_en": "Verified 2026-12-25: all seven package health checks ok (water/outage/bus/bike/seismic 8898/water-quality 8903 via /health/road-safety 8914); seismic zones returned 327 townships, road-safety sources returned its dataset catalogue; water quality is a calculator with no live feed; without a CWA key the weather layer honestly shows not_set.",
         "roadmap": [
             {"id": 1, "done": true, "zh": "【v1.1.0 已完成】離線 PWA：service worker 快取儀表板殼與最後彙總，離線顯示時間戳", "en": "[Done in v1.1.0] Offline PWA: service-worker shell plus last aggregate with timestamp"},
             {"id": 2, "done": true, "zh": "【v1.1.0 已完成】匯出：儀表板 JSON/CSV、地址查詢報告 PDF", "en": "[Done in v1.1.0] Export: dashboard JSON/CSV and address-lookup PDF report"},
             {"id": 3, "done": true, "zh": "【v1.1.0 已完成】地址搜尋強化：門牌級定位、常用地址書籤、縣市自動判讀", "en": "[Done in v1.1.0] Better address search: house-number geocoding, saved addresses, county detection"},
             {"id": 4, "done": true, "zh": "【v1.1.0 已完成】歷史趨勢：彙總快照累積與警戒/停水停電趨勢圖", "en": "[Done in v1.1.0] History: aggregate snapshots and alert/outage trend charts"},
             {"id": 5, "done": true, "zh": "【v1.1.0 已完成】無障礙：鍵盤導覽、螢幕閱讀器標籤、高對比與字級調整", "en": "[Done in v1.1.0] Accessibility: keyboard navigation, screen-reader labels, contrast and font size"},
-            {"id": 6, "zh": "更多套件接入：地震/水質/道路安全等姊妹套件以同一註冊表擴充", "en": "More packages: seismic, water quality, road safety via the same registry"},
-            {"id": 7, "zh": "訂閱推播實作：排程比對訂閱規則並以 Telegram 實際發送（去重/靜默時段）", "en": "Real subscription push: scheduled matching with Telegram delivery, dedup and quiet hours"},
-            {"id": 8, "zh": "金鑰健康檢查排程：TDX/CWA 配額與到期提醒（不外傳金鑰）", "en": "Scheduled key health checks: TDX/CWA quota and expiry reminders without leaking keys"}
+            {"id": 6, "done": true, "zh": "【v1.2.0 已完成】更多套件接入：地震 8898/水質 8903/道安 8914 註冊表擴充＋CWA 氣象圖層（金鑰自填、無金鑰 not_set）", "en": "[Done in v1.2.0] More packages: seismic 8898, water quality 8903, road safety 8914 registry plus CWA weather layer (own key, not_set without one)"},
+            {"id": 7, "done": true, "zh": "【v1.2.0 已完成】訂閱推播實作：timer 喚醒比對、Telegram 實際發送（白名單/去重/靜默時段 22:00-07:00 可設定、未設 token 未啟用）", "en": "[Done in v1.2.0] Real subscription push: timer-woken matching, Telegram delivery (whitelist, dedup, configurable quiet hours default 22:00-07:00, disabled without a token)"},
+            {"id": 8, "done": true, "zh": "【v1.2.0 已完成】金鑰健康檢查排程：timer 喚醒檢查 TDX/CWA、異常才通知（去重）、零常駐", "en": "[Done in v1.2.0] Scheduled key health checks: timer-woken TDX/CWA checks, notify on anomaly only (deduplicated), zero resident process"}
         ]
     }))
 }
@@ -952,6 +1073,450 @@ async fn export_dashboard(State(app): State<App>, Query(q): Query<DashQuery>) ->
     ([(header::CONTENT_TYPE, "application/json; charset=utf-8"),
       (header::CONTENT_DISPOSITION, "attachment; filename=\"taiwan-open-dashboard.json\"")],
      v.to_string()).into_response()
+}
+
+// ---------- scheduled subcommands: check-keys / push-subscriptions ----------
+// Run-and-exit (zero resident process); woken by systemd timers in systemd/.
+// Telegram token comes only from TELEGRAM_BOT_TOKEN env, never the repo/state.
+
+fn env_trim(name: &str) -> String {
+    std::env::var(name).unwrap_or_default().trim().to_string()
+}
+fn parse_whitelist(raw: &str) -> Vec<String> {
+    raw.split(',').map(|x| x.trim().to_string())
+        .filter(|x| !x.is_empty() && x.chars().all(|c| c.is_ascii_digit() || c == '-'))
+        .collect()
+}
+fn parse_hm(s: &str) -> Option<u16> {
+    let (h, m) = s.trim().split_once(':')?;
+    let (h, m): (u16, u16) = (h.parse().ok()?, m.parse().ok()?);
+    if h < 24 && m < 60 { Some(h * 60 + m) } else { None }
+}
+fn parse_quiet(raw: &str) -> Option<(u16, u16)> {
+    let (a, b) = raw.trim().split_once('-')?;
+    Some((parse_hm(a)?, parse_hm(b)?))
+}
+fn local_minutes(epoch: i64, offset_hours: i64) -> u16 {
+    (((epoch / 60 + offset_hours * 60) % 1440 + 1440) % 1440) as u16
+}
+fn in_quiet(epoch: i64, offset_hours: i64, quiet: (u16, u16)) -> bool {
+    if quiet.0 == quiet.1 { return false; }
+    let m = local_minutes(epoch, offset_hours);
+    if quiet.0 < quiet.1 { m >= quiet.0 && m < quiet.1 }
+    else { m >= quiet.0 || m < quiet.1 }
+}
+fn quiet_spec() -> String {
+    let v = env_trim("DASHBOARD_QUIET_HOURS");
+    if !v.is_empty() { return v; }
+    let v = env_trim("QUIET_HOURS");
+    if v.is_empty() { "22:00-07:00".to_string() } else { v }
+}
+fn tz_offset_hours() -> i64 {
+    env_trim("DASHBOARD_TZ_OFFSET_HOURS").parse().unwrap_or(8)
+}
+fn fingerprint(parts: &[&str]) -> String {
+    // FNV-1a; dedup identity only, not a security hash.
+    let mut h: u64 = 0xcbf29ce484222325;
+    for part in parts {
+        for b in part.bytes().chain(std::iter::once(0u8)) {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    format!("{h:016x}")
+}
+
+/// Synchronous curl JSON (CLI path). Secret headers via config stdin, never argv.
+fn curl_json_sync(url: &str, timeout_secs: u64, headers: &[(String, String)],
+                  post_body: Option<String>) -> Result<FetchOk, String> {
+    use std::io::Write;
+    let started = Instant::now();
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-s", "-m", &timeout_secs.to_string(), "-w", "\n__HTTP__%{http_code}"]);
+    if !headers.is_empty() { cmd.args(["-K", "-"]); }
+    if post_body.is_some() {
+        cmd.args(["-X", "POST", "-H", "Content-Type: application/json", "--data-binary", "@-"]);
+    }
+    cmd.arg(url);
+    cmd.stdin(std::process::Stdio::piped());
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("spawn curl failed: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let mut payload = String::new();
+        for (k, v) in headers {
+            let esc = v.replace('\\', "\\\\").replace('"', "\\\"");
+            payload.push_str(&format!("header = \"{k}: {esc}\"\n"));
+        }
+        if let Some(b) = &post_body { payload.push_str(b); }
+        let _ = stdin.write_all(payload.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("curl failed: {e}"))?;
+    let text = String::from_utf8_lossy(&out.stdout).to_string();
+    let (body_text, status) = match text.rsplit_once("\n__HTTP__") {
+        Some((b, code)) => (b.to_string(), code.trim().parse::<u16>().unwrap_or(0)),
+        None => (text.clone(), 0),
+    };
+    if status == 0 {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() { "connection failed (service offline?)".to_string() }
+                   else { truncate(&err, 200) });
+    }
+    let body: Value = serde_json::from_str(&body_text)
+        .unwrap_or_else(|_| json!({"raw": truncate(&body_text, 500)}));
+    Ok(FetchOk { status, body, latency_ms: started.elapsed().as_millis() })
+}
+
+fn get_json_sync(url: &str) -> Result<Value, String> {
+    let r = curl_json_sync(url, 30, &[], None)?; // sister packages may fetch upstream on first call
+    if r.status >= 400 || has_error(&r.body) {
+        return Err(r.body.get("error").and_then(|v| v.as_str())
+            .map(|s| truncate(s, 200)).unwrap_or_else(|| format!("HTTP {}", r.status)));
+    }
+    Ok(r.body)
+}
+
+/// Real Telegram send. Token+text go through curl config stdin, never argv/logs.
+fn telegram_send(token: &str, chat_id: &str, text: &str) -> Result<(), String> {
+    use std::io::Write;
+    let mut cmd = std::process::Command::new("curl");
+    cmd.args(["-s", "-m", "15", "-K", "-", "-w", "\n__HTTP__%{http_code}"]);
+    cmd.stdin(std::process::Stdio::piped());
+    cmd.stdout(std::process::Stdio::piped());
+    cmd.stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn().map_err(|e| format!("spawn curl failed: {e}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let cfg = format!("url = \"https://api.telegram.org/bot{token}/sendMessage\"\n\
+            data = \"chat_id={}&text={}\"\n", percent_encode(chat_id), percent_encode(text));
+        let _ = stdin.write_all(cfg.as_bytes());
+    }
+    let out = child.wait_with_output().map_err(|e| format!("curl failed: {e}"))?;
+    let text_out = String::from_utf8_lossy(&out.stdout).to_string();
+    let (body_text, status) = match text_out.rsplit_once("\n__HTTP__") {
+        Some((b, code)) => (b.to_string(), code.trim().parse::<u16>().unwrap_or(0)),
+        None => (text_out.clone(), 0),
+    };
+    let body: Value = serde_json::from_str(&body_text).unwrap_or(json!({}));
+    if status == 200 && body.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+        Ok(())
+    } else {
+        Err(format!("telegram send failed HTTP {status}: {}",
+            truncate(body.get("description").and_then(|v| v.as_str()).unwrap_or("unknown"), 160)))
+    }
+}
+
+fn load_state_file(name: &str) -> Value {
+    std::fs::read_to_string(config_dir().join(name)).ok()
+        .and_then(|s| serde_json::from_str(&s).ok()).unwrap_or(json!({}))
+}
+fn save_state_file(name: &str, v: &Value) -> Result<(), String> {
+    let dir = ensure_config_dir().map_err(|e| e.to_string())?;
+    write_private(&dir.join(name), &serde_json::to_string_pretty(v).unwrap())
+        .map_err(|e| e.to_string())
+}
+
+fn county_short(county: &str) -> &str {
+    county.strip_suffix('市').or_else(|| county.strip_suffix('縣')).unwrap_or(county)
+}
+fn matches_text(hay: &str, sub: &Subscription) -> bool {
+    let county_ok = sub.county.is_empty()
+        || hay.contains(&sub.county) || hay.contains(county_short(&sub.county));
+    let keyword_ok = sub.keyword.is_empty() || hay.contains(&sub.keyword);
+    county_ok && keyword_ok
+}
+fn dataset_for_county(county: &str) -> &'static str {
+    match county {
+        "新北市" => "NewTaipeiOpen",
+        "桃園市" => "TaoyuanOpen",
+        _ => "TaipeiOpen",
+    }
+}
+
+struct PushItem { key: String, line: String }
+
+fn match_subscription(sub: &Subscription) -> Result<Vec<PushItem>, String> {
+    let mut items = Vec::new();
+    match sub.topic.as_str() {
+        "water_level" => {
+            let v = get_json_sync(&format!("{}/api/warning-stations?limit=50",
+                base_url(service("water_level"))))?;
+            for st in v.get("stations").and_then(|a| a.as_array()).cloned().unwrap_or_default() {
+                let hay = format!("{} {} {}", st["name"].as_str().unwrap_or(""),
+                    st["county_short"].as_str().unwrap_or(""), st["basin"].as_str().unwrap_or(""));
+                if matches_text(&hay, sub) {
+                    items.push(PushItem {
+                        key: format!("{}|{}", st["name"].as_str().unwrap_or(""), st["level"].as_str().unwrap_or("")),
+                        line: format!("水位警戒 {}（{}）等級 {} 水位 {} m", st["name"].as_str().unwrap_or(""),
+                            st["county_short"].as_str().unwrap_or(""), st["level"].as_str().unwrap_or(""),
+                            st["value_m"].as_f64().map(|n| n.to_string()).unwrap_or_else(|| "-".into())) });
+                }
+            }
+        }
+        "alert" => {
+            let v = get_json_sync(&format!("{}/api/ncdr?limit=50",
+                base_url(service("water_level"))))?;
+            for a in v.get("alerts").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                let hay = a.to_string();
+                if matches_text(&hay, sub) {
+                    let title = a.get("title").and_then(|t| t.as_str()).unwrap_or("NCDR 警戒");
+                    items.push(PushItem {
+                        key: format!("{}|{}", title, a.get("updated").and_then(|t| t.as_str()).unwrap_or("")),
+                        line: format!("NCDR 警戒：{}（{}）", truncate(title, 160),
+                            a.get("agency").and_then(|t| t.as_str()).unwrap_or("")) });
+                }
+            }
+        }
+        "outage" => {
+            let q = format!("{}{}", sub.county, sub.keyword);
+            if q.trim().is_empty() { return Ok(items); }
+            let v = get_json_sync(&format!("{}/api/address-check?q={}",
+                base_url(service("utility_outage")), percent_encode(q.trim())))?;
+            for m in v.get("matches").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                items.push(PushItem {
+                    key: format!("{}|{}|{}", m["provider"].as_str().unwrap_or(""),
+                        m["area"].as_str().unwrap_or(""), m["start"].as_str().unwrap_or("")),
+                    line: format!("停水/停電 {} {}{} {} ~ {}", m["kind"].as_str().unwrap_or(""),
+                        m["county"].as_str().unwrap_or(""), m["district"].as_str().unwrap_or(""),
+                        m["start"].as_str().unwrap_or(""), m["end"].as_str().unwrap_or("")) });
+            }
+        }
+        "bike" => {
+            let q = if sub.keyword.is_empty() { sub.county.clone() } else { sub.keyword.clone() };
+            if q.trim().is_empty() { return Ok(items); }
+            let city = dataset_for_county(&sub.county);
+            let v = get_json_sync(&format!("{}/api/nearby-address?city={}&q={}&radius=800&limit=10",
+                base_url(service("bike")), city, percent_encode(q.trim())))?;
+            let threshold = sub.threshold.unwrap_or(3.0);
+            let day = (now_epoch() + tz_offset_hours() * 3600) / 86400;
+            for st in v.get("stations").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                let rent = st["rent_bikes"].as_f64().unwrap_or(f64::MAX);
+                let docks = st["return_docks"].as_f64().unwrap_or(f64::MAX);
+                if rent <= threshold || docks <= threshold {
+                    let name = st["name_zh"].as_str().or_else(|| st["name_en"].as_str()).unwrap_or("");
+                    items.push(PushItem {
+                        key: format!("{name}|{day}"),
+                        line: format!("自行車站 {} 可借 {} 可還 {}（門檻 ≤ {}）", name,
+                            st["rent_bikes"], st["return_docks"], threshold) });
+                }
+            }
+        }
+        "bus" => {
+            let q = if sub.keyword.is_empty() { sub.county.clone() } else { sub.keyword.clone() };
+            if q.trim().is_empty() { return Ok(items); }
+            let city = dataset_for_county(&sub.county);
+            let geo = get_json_sync(&format!("{}/api/geocode?city={}&q={}",
+                base_url(service("bus")), city, percent_encode(q.trim())))?;
+            let cand = ["candidates", "stop_matches", "nominatim"].iter()
+                .find_map(|k| geo.get(k).and_then(|c| c.as_array()).and_then(|a| a.first()).cloned())
+                .or_else(|| if geo.get("lat").is_some() { Some(geo.clone()) } else { None });
+            let (lat, lon) = cand.as_ref().map(|c| (
+                c.get("lat").and_then(|v| v.as_f64()), c.get("lon").and_then(|v| v.as_f64())))
+                .unwrap_or((None, None));
+            if let (Some(lat), Some(lon)) = (lat, lon) {
+                let v = get_json_sync(&format!("{}/api/nearby?city={}&lat={lat}&lon={lon}&radius=800",
+                    base_url(service("bus")), city))?;
+                let threshold_secs = sub.threshold.unwrap_or(10.0) * 60.0;
+                let day = (now_epoch() + tz_offset_hours() * 3600) / 86400;
+                let stops = v.get("stations").cloned()
+                    .unwrap_or_else(|| v.get("stops").cloned().unwrap_or(json!([])));
+                for st in stops.as_array().cloned().unwrap_or_default() {
+                    for r in st.get("routes").and_then(|x| x.as_array()).cloned().unwrap_or_default() {
+                        if let Some(eta) = r["eta_secs"].as_f64() {
+                            if eta <= threshold_secs {
+                                let route = r.get("route_name_zh").or_else(|| r.get("route_id"))
+                                    .and_then(|x| x.as_str()).unwrap_or("");
+                                let stop = st["name_zh"].as_str().unwrap_or("");
+                                items.push(PushItem {
+                                    key: format!("{stop}|{route}|{day}"),
+                                    line: format!("公車 {} 於 {} 約 {} 分鐘到站", route, stop,
+                                        (eta / 60.0).round()) });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    items.truncate(5);
+    Ok(items)
+}
+
+fn run_push_subscriptions(dry_run: bool, ignore_quiet: bool) -> i32 {
+    let token = env_trim("TELEGRAM_BOT_TOKEN");
+    let whitelist = parse_whitelist(&env_trim("TELEGRAM_ALLOWED_CHAT_IDS"));
+    let spec = quiet_spec();
+    let quiet = parse_quiet(&spec).unwrap_or((22 * 60, 7 * 60));
+    let now = now_epoch();
+    let quiet_now = in_quiet(now, tz_offset_hours(), quiet);
+    let subs: Vec<Subscription> = load_subs().into_iter().filter(|s| s.enabled).collect();
+    let mut state = load_state_file("push-state.json");
+    let mut sent_map: serde_json::Map<String, Value> = state.get("sent")
+        .and_then(|v| v.as_object()).cloned().unwrap_or_default();
+    sent_map.retain(|_, ts| ts.as_i64().map(|t| now - t < 30 * 86400).unwrap_or(false));
+
+    let (enabled, reason) = if token.is_empty() {
+        (false, "TELEGRAM_BOT_TOKEN not set; scheduled push is not enabled and nothing was sent")
+    } else if whitelist.is_empty() {
+        (false, "TELEGRAM_ALLOWED_CHAT_IDS whitelist is empty; refusing to send")
+    } else { (true, "") };
+
+    let mut matched = 0usize;
+    let mut sent = 0usize;
+    let mut skipped_dedup = 0usize;
+    let mut skipped_whitelist = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    let deferred = enabled && quiet_now && !ignore_quiet && !dry_run;
+
+    if enabled && !deferred {
+        for sub in &subs {
+            if sub.chat_id.is_empty() || !whitelist.contains(&sub.chat_id) {
+                skipped_whitelist += 1;
+                continue;
+            }
+            match match_subscription(sub) {
+                Ok(items) => {
+                    matched += items.len();
+                    let fresh: Vec<&PushItem> = items.iter().filter(|it| {
+                        !sent_map.contains_key(&fingerprint(&[&sub.id, &sub.topic, &it.key]))
+                    }).collect();
+                    skipped_dedup += items.len() - fresh.len();
+                    if fresh.is_empty() { continue; }
+                    if dry_run { continue; }
+                    let target = [sub.county.as_str(), sub.keyword.as_str()].iter()
+                        .filter(|s| !s.is_empty()).cloned().collect::<Vec<_>>().join(" / ");
+                    let text = format!("【台灣開放資料儀表板】訂閱通知（{}）\n{}\n（非官方發布，官方公告為準；緊急狀況撥打 119）",
+                        target, fresh.iter().map(|i| i.line.clone()).collect::<Vec<_>>().join("\n"));
+                    match telegram_send(&token, &sub.chat_id, &text) {
+                        Ok(()) => {
+                            sent += fresh.len();
+                            for it in fresh {
+                                sent_map.insert(fingerprint(&[&sub.id, &sub.topic, &it.key]), json!(now));
+                            }
+                        }
+                        Err(e) => errors.push(format!("{}: {e}", sub.id)),
+                    }
+                }
+                Err(e) => errors.push(format!("{} ({}): {e}", sub.id, sub.topic)),
+            }
+        }
+    }
+
+    let report = json!({"command": "push-subscriptions", "enabled": enabled,
+        "reason": reason, "dry_run": dry_run, "quiet_hours": spec,
+        "in_quiet_hours": quiet_now, "deferred_quiet_hours": deferred,
+        "subscriptions_enabled": subs.len(), "matched": matched, "sent": sent,
+        "skipped_dedup": skipped_dedup, "skipped_not_whitelisted": skipped_whitelist,
+        "errors": errors, "ran_at_epoch": now});
+    if !dry_run {
+        state = json!({"sent": Value::Object(sent_map), "last_run_epoch": now,
+            "last_report": report.clone()});
+        if let Err(e) = save_state_file("push-state.json", &state) {
+            eprintln!("warning: could not save push state: {e}");
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    0
+}
+
+fn run_check_keys(dry_run: bool) -> i32 {
+    let mut keys = load_keys();
+    if !env_trim("TDX_CLIENT_ID").is_empty() { keys.tdx_client_id = env_trim("TDX_CLIENT_ID"); }
+    if !env_trim("TDX_CLIENT_SECRET").is_empty() { keys.tdx_client_secret = env_trim("TDX_CLIENT_SECRET"); }
+    if !env_trim("CWA_API_KEY").is_empty() { keys.cwa_api_key = env_trim("CWA_API_KEY"); }
+    let now = now_epoch();
+
+    let tdx_set = !keys.tdx_client_id.is_empty() && !keys.tdx_client_secret.is_empty();
+    let tdx = if !tdx_set {
+        json!({"set": false, "ok": false, "mode": "not_set"})
+    } else {
+        let body = json!({"client_id": keys.tdx_client_id,
+            "client_secret": keys.tdx_client_secret}).to_string();
+        let mut result = json!({"set": true, "ok": false, "error": "local bike/bus package offline"});
+        for svc_id in ["bike", "bus"] {
+            let url = format!("{}/api/tdx/check", base_url(service(svc_id)));
+            if let Ok(r) = curl_json_sync(&url, 10, &[], Some(body.clone())) {
+                result = json!({"set": true,
+                    "ok": r.body.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+                    "checked_via": service(svc_id).repo, "http_status": r.status});
+                break;
+            }
+        }
+        result
+    };
+    let cwa_set = !keys.cwa_api_key.is_empty();
+    let cwa = if !cwa_set {
+        json!({"set": false, "ok": false, "mode": "not_set"})
+    } else {
+        let url = "https://opendata.cwa.gov.tw/api/v1/rest/datastore/F-C0032-001?limit=1";
+        match curl_json_sync(url, 12, &[("Authorization".to_string(), keys.cwa_api_key.clone())], None) {
+            Ok(r) => json!({"set": true, "ok": r.status == 200, "http_status": r.status}),
+            Err(e) => json!({"set": true, "ok": false, "error": e}),
+        }
+    };
+    // Anomaly = a configured key failing; unset keys are information, not an alert.
+    let anomaly = (tdx_set && tdx["ok"] != json!(true)) || (cwa_set && cwa["ok"] != json!(true));
+    let signature = fingerprint(&[&tdx.to_string(), &cwa.to_string()]);
+    let prev = load_state_file("key-health.json");
+    let prev_notified = prev.get("notified_signature").and_then(|v| v.as_str()).unwrap_or("");
+    let mut notified = false;
+    let mut notify_error = String::new();
+    let token = env_trim("TELEGRAM_BOT_TOKEN");
+    let whitelist = parse_whitelist(&env_trim("TELEGRAM_ALLOWED_CHAT_IDS"));
+    if anomaly && !dry_run && signature != prev_notified && !token.is_empty() && !whitelist.is_empty() {
+        let text = format!("【台灣開放資料儀表板】API 金鑰健康檢查異常\nTDX: {}\nCWA: {}\n（僅異常通知、已去重；金鑰未外傳，請至儀表板金鑰管理確認）",
+            if tdx_set { if tdx["ok"] == json!(true) { "正常" } else { "異常" } } else { "未設定" },
+            if cwa_set { if cwa["ok"] == json!(true) { "正常" } else { "異常" } } else { "未設定" });
+        let mut any_ok = false;
+        for chat in whitelist.iter().take(5) {
+            match telegram_send(&token, chat, &text) {
+                Ok(()) => any_ok = true,
+                Err(e) => notify_error = e,
+            }
+        }
+        notified = any_ok;
+    }
+    let report = json!({"command": "check-keys", "checked_at_epoch": now,
+        "tdx": tdx, "cwa": cwa, "anomaly": anomaly, "notified": notified,
+        "notify_error": notify_error, "dry_run": dry_run,
+        "note_zh": "排程檢查（timer 喚醒、跑完即退）；僅已設定金鑰異常才通知且去重，未設定不告警、金鑰不外傳。",
+        "note_en": "Scheduled check (timer-woken, run-and-exit); only a configured-but-failing key notifies, deduplicated. Unset keys do not alert and keys never leave this machine except to their own platforms."});
+    if !dry_run {
+        let state = json!({"checked_at_epoch": now, "tdx": report["tdx"], "cwa": report["cwa"],
+            "anomaly": anomaly,
+            "notified_signature": if notified { signature.clone() }
+                else if anomaly { prev_notified.to_string() } else { String::new() },
+            "last_report": report.clone()});
+        if let Err(e) = save_state_file("key-health.json", &state) {
+            eprintln!("warning: could not save key-health state: {e}");
+        }
+    }
+    println!("{}", serde_json::to_string_pretty(&report).unwrap());
+    0
+}
+
+async fn push_status() -> Json<Value> {
+    let state = load_state_file("push-state.json");
+    let token_in_server_env = !env_trim("TELEGRAM_BOT_TOKEN").is_empty();
+    Json(json!({
+        "token_set_in_server_env": token_in_server_env,
+        "whitelist_count_in_server_env": parse_whitelist(&env_trim("TELEGRAM_ALLOWED_CHAT_IDS")).len(),
+        "quiet_hours": quiet_spec(), "tz_offset_hours": tz_offset_hours(),
+        "last_run_epoch": state.get("last_run_epoch"),
+        "last_report": state.get("last_report"),
+        "env_file_hint": config_dir().join("telegram.env").to_string_lossy(),
+        "note_zh": "排程推播由 systemd timer 每 15 分鐘喚醒 push-subscriptions（跑完即退、零常駐）；token/白名單/靜默時段放在本機 telegram.env（600，不入 repo）。未設定 token 時未啟用、不假發送。網頁服務程序未必看得到 timer 的環境變數，以 last_report 為準。",
+        "note_en": "Scheduled push is woken every 15 minutes by a systemd timer running push-subscriptions (run-and-exit, zero resident). Token/whitelist/quiet hours live in the local telegram.env (mode 600, never in the repo). Without a token it stays disabled and sends nothing. The web process may not see the timer environment; last_report is authoritative."}))
+}
+
+async fn keys_health() -> Json<Value> {
+    let state = load_state_file("key-health.json");
+    Json(json!({
+        "last_check": if state.as_object().map(|o| o.is_empty()).unwrap_or(true) {
+            json!({"mode": "not_run_yet"})
+        } else { state },
+        "note_zh": "金鑰健康檢查由 systemd timer 每 6 小時喚醒 check-keys（跑完即退、零常駐）；僅已設定金鑰異常才 Telegram 通知且去重。",
+        "note_en": "Key health is checked every 6 hours by a systemd timer running check-keys (run-and-exit, zero resident); only a configured-but-failing key notifies via Telegram, deduplicated."}))
 }
 
 // ---------- idle exit + socket activation ----------
@@ -990,6 +1555,19 @@ async fn make_listener(addr: &str) -> std::io::Result<tokio::net::TcpListener> {
 
 #[tokio::main]
 async fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("taiwan-open-dashboard {VERSION}\n  (no args)            serve http://127.0.0.1:8925\n  check-keys [--dry-run]        scheduled TDX/CWA key health check, notify on anomaly only\n  push-subscriptions [--dry-run] [--ignore-quiet-hours]  scheduled Telegram subscription push");
+        return;
+    }
+    if args.first().map(|a| a.as_str()) == Some("check-keys") {
+        std::process::exit(run_check_keys(args.iter().any(|a| a == "--dry-run")));
+    }
+    if args.first().map(|a| a.as_str()) == Some("push-subscriptions") {
+        std::process::exit(run_push_subscriptions(
+            args.iter().any(|a| a == "--dry-run"),
+            args.iter().any(|a| a == "--ignore-quiet-hours")));
+    }
     let app_state = App {
         keys: Arc::new(Mutex::new(load_keys())),
         subs: Arc::new(Mutex::new(load_subs())),
@@ -1020,6 +1598,8 @@ async fn main() {
         .route("/api/export/dashboard.json", get(export_dashboard))
         .route("/api/keys", get(keys_get).post(keys_post).delete(keys_delete))
         .route("/api/keys/check", post(keys_check))
+        .route("/api/keys/health", get(keys_health))
+        .route("/api/push/status", get(push_status))
         .with_state(app_state)
         .layer(axum::middleware::from_fn(track_activity));
     let port: u16 = std::env::var("PORT").ok().and_then(|v| v.parse().ok()).unwrap_or(8925);
@@ -1036,7 +1616,11 @@ mod tests {
 
     #[test]
     fn registry_ports_and_repos() {
-        assert_eq!(SERVICES.len(), 4);
+        assert_eq!(SERVICES.len(), 7);
+        assert_eq!(service("seismic").port, 8898);
+        assert_eq!(service("water_quality").port, 8903);
+        assert_eq!(service("water_quality").health_path, "/health");
+        assert_eq!(service("road_safety").port, 8914);
         assert_eq!(service("water_level").port, 8917);
         assert_eq!(service("utility_outage").port, 8920);
         assert_eq!(service("bus").port, 8921);
@@ -1113,6 +1697,42 @@ mod tests {
         assert!(m["water_danger"].is_null());
         assert!(MANIFEST.contains("standalone"));
         assert!(SERVICE_WORKER.contains("last_dashboard"));
+    }
+
+    #[test]
+    fn quiet_hours_wrap_and_whitelist() {
+        let q = parse_quiet("22:00-07:00").unwrap();
+        assert!(in_quiet(15 * 3600, 8, q)); // 23:00 local
+        assert!(in_quiet(19 * 3600, 8, q)); // 03:00 local next day
+        assert!(!in_quiet(4 * 3600, 8, q)); // 12:00 local
+        assert!(!in_quiet(14 * 3600 - 60, 8, q)); // 21:59 local
+        assert!(parse_quiet("bad").is_none());
+        assert_eq!(parse_whitelist("123, -456, abc, ,789"), vec!["123", "-456", "789"]);
+        assert_eq!(fingerprint(&["a", "b"]), fingerprint(&["a", "b"]));
+        assert_ne!(fingerprint(&["a", "b"]), fingerprint(&["a", "c"]));
+    }
+
+    #[test]
+    fn new_package_trims_and_weather() {
+        let seis = trim_seismic(&json!({"count":327,"zones":[1,2],"near_fault":[1],"taipei_basin":[1,2,3]}));
+        assert_eq!(seis["zones_count"], 2);
+        assert_eq!(seis["near_fault_count"], 1);
+        let wq = trim_water_quality(&json!({"ok":true,"service":"taiwan-water-quality"}));
+        assert_eq!(wq["live_feed"], false);
+        let road = trim_road(&json!({"datasets":[{"key":"a1","label_en":"A1"}],"historical":[1,2]}));
+        assert_eq!(road["datasets_count"], 1);
+        assert_eq!(road["historical_count"], 2);
+        let wx = trim_weather(&json!({"records":{"location":[{"locationName":"Taoyuan",
+            "weatherElement":[{"elementName":"PoP","time":[{"startTime":"s","endTime":"e","parameter":{"parameterName":"30"}}]},
+            {"elementName":"MaxT","time":[{"startTime":"s","endTime":"e","parameter":{"parameterName":"25"}}]}]}]}}), "Taoyuan");
+        assert_eq!(wx["pop_percent"], 30.0);
+        assert_eq!(wx["elements"]["MaxT"], "25");
+        assert_eq!(dataset_for_county("桃園市"), "TaoyuanOpen");
+        let sub = Subscription { id: "s1".into(), topic: "alert".into(), keyword: String::new(),
+            county: "桃園市".into(), threshold: None, channel: "telegram".into(),
+            chat_id: "1".into(), enabled: true, created_at: 0 };
+        assert!(matches_text("桃園 水位", &sub));
+        assert!(!matches_text("臺南 水位", &sub));
     }
 
     #[test]

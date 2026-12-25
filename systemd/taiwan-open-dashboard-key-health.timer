@@ -1,0 +1,11 @@
+[Unit]
+Description=Wake key health check every 6 hours (zero resident process)
+
+[Timer]
+OnCalendar=*-*-* 0/6:10:00
+Persistent=false
+RandomizedDelaySec=300
+Unit=taiwan-open-dashboard-key-health.service
+
+[Install]
+WantedBy=timers.target
