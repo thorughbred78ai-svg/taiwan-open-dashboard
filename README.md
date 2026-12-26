@@ -1,3 +1,19 @@
+# Taiwan Open Dashboard — Every Taiwan open-data signal, one screen
+
+> **Pain point:** Water, alerts, outages, buses and bikes live in separate apps. This dashboard aggregates them with address lookup and Telegram subscriptions.
+
+[English](#english) | [繁體中文](#zh-tw)
+
+**One-line install:** `git clone https://github.com/thorughbred78ai-svg/taiwan-open-dashboard && cd taiwan-open-dashboard && cargo run --release → http://127.0.0.1:8925`
+
+![screenshot](docs/screenshot.png)
+
+**Ecosystem:** [Taiwan GIS AI](https://github.com/thorughbred78ai-svg/taiwan-gis-ai) · [Gov Data MCP](https://github.com/thorughbred78ai-svg/taiwan-gov-data-mcp) · [Showcase](https://thorughbred78ai-svg.github.io/)
+
+---
+
+<a id="zh-tw"></a>
+
 # 台灣開放資料跨套件儀表板（taiwan-open-dashboard）
 
 [繁體中文](#繁體中文) | [English](#english)
