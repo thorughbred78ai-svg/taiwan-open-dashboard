@@ -148,3 +148,9 @@ See [docs/API.md](docs/API.md), [SKILL.md](SKILL.md), [mcp/README.md](mcp/README
 - 8 金鑰健康檢查排程：`check-keys` 子命令＋systemd timer 每 6 小時喚醒檢查 TDX/CWA，異常才 Telegram 通知（去重）、零常駐；狀態 `/api/keys/health`。
 - 7 訂閱排程推播：`push-subscriptions` 子命令＋systemd timer 每 15 分鐘喚醒比對，Telegram 實際發送（token 環境變數不入 repo、白名單 chat_id、去重、靜默時段預設 22:00–07:00 可設定），跑完即退零常駐；未設定 token 誠實顯示未啟用、不假發送。狀態 `/api/push/status`。
 - Batch 3: seismic/water-quality/road-safety registry expansion plus the CWA weather layer (own key, honest `not_set`); scheduled key health checks (6-hour timer, anomaly-only deduplicated notification, zero resident); scheduled subscription push (15-minute timer, real Telegram delivery with whitelist/dedup/quiet hours, disabled without a token).
+
+## Bind address / 綁定位址
+
+By default the server binds `127.0.0.1` on its default port. Set `PORT` to change the port, or `BIND_ADDR=host:port` to override the full bind address (e.g. `BIND_ADDR=127.0.0.1:9000`). If the address is already in use, the program prints an error and exits non-zero. Binding a non-loopback address exposes the service to your network — do so only intentionally.
+
+預設綁定 `127.0.0.1` 與預設埠。可用 `PORT` 改埠，或以 `BIND_ADDR=host:port` 覆寫完整綁定位址（例如 `BIND_ADDR=127.0.0.1:9000`）。位址已被占用時，程式會印出錯誤並以非零狀態退出。綁定非 loopback 位址會將服務暴露於網路，請僅在有意為之時使用。
