@@ -47,6 +47,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+mod ai_feature;
+mod ai_status;
 const INDEX: &str = include_str!("index.html");
 const MANIFEST: &str = r##"{"name":"Taiwan Open Dashboard","short_name":"TW Dashboard","lang":"zh-Hant","start_url":"/","scope":"/","display":"standalone","background_color":"#0d2f3f","theme_color":"#0d2f3f","icons":[{"src":"/icon.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}"##;
 const ICON: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" rx="18" fill="#0d2f3f"/><path d="M20 62c10-14 20 6 30-8s20 6 30-8v34H20z" fill="#2aa198"/><circle cx="72" cy="28" r="10" fill="#f4c542"/></svg>"##;
@@ -1520,6 +1522,45 @@ async fn keys_health() -> Json<Value> {
 
 // ---------- idle exit + socket activation ----------
 
+
+// ---- Batch B flagship rollout: local AI gate + evidence ----
+fn ai_gate_b() -> &'static std::sync::atomic::AtomicBool {
+    static GATE: std::sync::OnceLock<std::sync::atomic::AtomicBool> = std::sync::OnceLock::new();
+    GATE.get_or_init(|| std::sync::atomic::AtomicBool::new(
+        std::env::var("AI_ENABLED").map(|v| v.trim() != "0").unwrap_or(true)))
+}
+fn ai_enabled_b() -> bool { ai_gate_b().load(std::sync::atomic::Ordering::Relaxed) }
+async fn ai_status_h() -> axum::Json<serde_json::Value> {
+    axum::Json(ai_feature::status(ai_enabled_b(), "127.0.0.1:11434"))
+}
+async fn ai_start_h() -> axum::Json<serde_json::Value> {
+    ai_gate_b().store(true, std::sync::atomic::Ordering::Relaxed);
+    axum::Json(ai_feature::status(ai_enabled_b(), "127.0.0.1:11434"))
+}
+async fn ai_stop_h() -> axum::Json<serde_json::Value> {
+    ai_gate_b().store(false, std::sync::atomic::Ordering::Relaxed);
+    axum::Json(ai_feature::status(false, "127.0.0.1:11434"))
+}
+async fn ai_task_h(axum::Json(req): axum::Json<serde_json::Value>) -> axum::Json<serde_json::Value> {
+    let enabled = ai_enabled_b();
+    axum::Json(tokio::task::spawn_blocking(move || {
+        ai_feature::run_task(enabled, &req, "aggregated Taiwan open-data dashboard, address lookup and subscriptions", "127.0.0.1:11434")
+    }).await.unwrap_or_else(|_| serde_json::json!({"status":"cannot_judge","cannot_judge":true,"reason":"task_panicked"})))
+}
+async fn evidence_h() -> axum::Json<serde_json::Value> {
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    axum::Json(serde_json::json!({
+        "service": "taiwan-open-dashboard",
+        "evidence_status": "partial",
+        "provenance_zh": "資料來源清單見 README.md 與 docs/API.md；本服務未儲存逐筆來源紀錄，未記錄者為 cannot_judge，不代表安全/正常/合格",
+        "provenance_en": "Sources are listed in README.md and docs/API.md; per-record provenance is not stored by this service and unrecorded provenance is cannot_judge, never safe",
+        "per_record_provenance": "cannot_judge",
+        "ai_status_endpoint": "/api/ai/status",
+        "generated_at_unix": now
+    }))
+}
+
 #[tokio::main]
 async fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -1543,6 +1584,11 @@ async fn main() {
     };
     let app = Router::new()
         .route("/", get(|| async { Html(INDEX) }))
+        .route("/api/ai/status", axum::routing::get(ai_status_h))
+        .route("/api/ai/start", axum::routing::post(ai_start_h))
+        .route("/api/ai/stop", axum::routing::post(ai_stop_h))
+        .route("/api/ai/task", axum::routing::post(ai_task_h))
+        .route("/api/evidence", axum::routing::get(evidence_h))
         .route("/manifest.webmanifest", get(|| async { ([(header::CONTENT_TYPE, "application/manifest+json")], MANIFEST) }))
         .route("/sw.js", get(|| async { ([(header::CONTENT_TYPE, "text/javascript; charset=utf-8")], SERVICE_WORKER) }))
         .route("/icon.svg", get(|| async { ([(header::CONTENT_TYPE, "image/svg+xml")], ICON) }))
